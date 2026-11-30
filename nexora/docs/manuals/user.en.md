@@ -36,6 +36,7 @@
 2. "Import CSV" loads many customers at once, with a line-by-line preview before saving.
 3. Select several rows and use "Delete selected" to bulk delete, with a preview.
 4. The paperclip attaches documents to the customer.
+5. The document icon opens the customer statement: credit sales, payments, balance due and late-payment risk, with a PDF to send to the customer.
 
 **Good to know**
 

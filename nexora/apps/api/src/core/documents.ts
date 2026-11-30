@@ -18,6 +18,10 @@ const TX = {
     guideNote: "Documento interno de movimentação de mercadorias. O modelo fiscal de guia de transporte (Angola) está pendente de validação com consultoria local.",
     guideStatus: { requested: "PEDIDA", in_transit: "EM TRÂNSITO", received: "RECEBIDA", rejected: "REJEITADA", canceled: "CANCELADA" } as Record<string, string>,
     numberLocale: "pt-PT",
+    statement: "Extrato de cliente", generated: "Emitido em", stCols: ["Data", "Referência", "Descrição", "Débito", "Crédito", "Saldo"],
+    sale: "Venda a prazo", dueWord: "vence", cashSales: "Vendas pagas no ato", creditSales: "Vendas a prazo", receivedTotal: "Recebido", outstandingTotal: "Saldo em dívida", overdueTotal: "Vencido",
+    risk: "Risco de atraso", riskLevels: { high: "alto", medium: "médio", low: "baixo", unknown: "sem histórico" } as Record<string, string>, noEntries: "Sem vendas a prazo.",
+    statementNote: "Documento informativo de conta corrente. Não substitui faturas nem recibos fiscais (pendente de validação local).",
   },
   en: {
     report: "Nexora report", exportedAt: "exported on", noRecords: "No records.", moreRows: (n: number) => `… ${n} more records available in the CSV/XLSX export.`,
@@ -30,6 +34,10 @@ const TX = {
     guideNote: "Internal goods movement document. The Angolan tax model for delivery notes is pending validation with local advisors.",
     guideStatus: { requested: "REQUESTED", in_transit: "IN TRANSIT", received: "RECEIVED", rejected: "REJECTED", canceled: "CANCELED" } as Record<string, string>,
     numberLocale: "en-GB",
+    statement: "Customer statement", generated: "Issued on", stCols: ["Date", "Reference", "Description", "Debit", "Credit", "Balance"],
+    sale: "Credit sale", dueWord: "due", cashSales: "Sales paid at sale", creditSales: "Credit sales", receivedTotal: "Received", outstandingTotal: "Balance due", overdueTotal: "Overdue",
+    risk: "Late-payment risk", riskLevels: { high: "high", medium: "medium", low: "low", unknown: "no history" } as Record<string, string>, noEntries: "No credit sales.",
+    statementNote: "Informational account statement. It does not replace tax invoices or receipts (pending local validation).",
   },
 } as const;
 export const docLocale = (l: unknown): Lc => (l === "en" ? "en" : "pt");
@@ -183,5 +191,48 @@ export function buildTransferGuidePdf(
     const ys = doc.y;
     doc.text(`${x.shippedBy}: ____________________`, 40, ys).text(`${x.receivedBy}: ____________________`, 310, ys);
     doc.moveDown(3).fontSize(8).fillColor("#777").text(x.guideNote, 40, doc.y, { width: 515 });
+  });
+}
+
+/** Extrato de conta corrente de um cliente (vendas a prazo e recebimentos). */
+export function buildStatementPdf(
+  st: {
+    customer: { name: string; taxId: string | null };
+    entries: { date: string; kind: string; ref: string; description: string; debit: number; credit: number; balance: number; dueDate?: string | null }[];
+    totals: { cashSales: number; cashSalesCount: number; creditSales: number; received: number; outstanding: number; overdue: number };
+    risk: { level: string; reasons: string[] } | null;
+  },
+  info: { company: string; taxId: string | null; currency: string },
+  lc: Lc = "pt",
+): Promise<Buffer> {
+  const x = TX[lc];
+  const money = (n: number) => new Intl.NumberFormat(x.numberLocale, { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
+  return pdfToBuffer((doc) => {
+    doc.fontSize(22).fillColor("#4338ca").text("Nexora").fillColor("#000");
+    doc.fontSize(9).fillColor("#555").text(`${info.company}${info.taxId ? ` · ${x.taxId} ${info.taxId}` : ""}`).fillColor("#000").moveDown();
+    doc.fontSize(16).text(x.statement);
+    doc.fontSize(10).text(`${x.customer}: ${st.customer.name}${st.customer.taxId ? ` · ${x.taxId} ${st.customer.taxId}` : ""}`);
+    doc.text(`${x.generated}: ${new Date().toISOString().slice(0, 10)} · ${info.currency}`).moveDown();
+    const t = st.totals;
+    doc.text(`${x.cashSales}: ${money(t.cashSales)} (${t.cashSalesCount})    ${x.creditSales}: ${money(t.creditSales)}    ${x.receivedTotal}: ${money(t.received)}`);
+    doc.font("Helvetica-Bold").text(`${x.outstandingTotal}: ${money(t.outstanding)}    ${x.overdueTotal}: ${money(t.overdue)}`).font("Helvetica");
+    if (st.risk) doc.text(`${x.risk}: ${x.riskLevels[st.risk.level] ?? st.risk.level} — ${st.risk.reasons.join(" ")}`);
+    doc.moveDown();
+    const cx = [40, 105, 175, 330, 405, 480];
+    const head = doc.y;
+    doc.font("Helvetica-Bold").fontSize(8.5);
+    x.stCols.forEach((h, i) => doc.text(h, cx[i], head, { width: i === 2 ? 150 : 70 }));
+    doc.font("Helvetica").moveDown(0.5);
+    if (!st.entries.length) doc.text(x.noEntries, 40);
+    for (const e of st.entries) {
+      const y = doc.y;
+      const desc = e.kind === "sale" ? `${x.sale}${e.dueDate ? ` (${x.dueWord} ${e.dueDate})` : ""}` : e.description || x.receivedTotal;
+      doc.text(e.date, cx[0], y).text(e.ref, cx[1], y).text(desc, cx[2], y, { width: 150 });
+      const h = doc.y - y;
+      doc.text(e.debit ? money(e.debit) : "", cx[3], y, { width: 70 }).text(e.credit ? money(e.credit) : "", cx[4], y, { width: 70 }).text(money(e.balance), cx[5], y, { width: 70 });
+      doc.y = y + Math.max(h, 11) + 3;
+      if (doc.y > doc.page.height - 70) doc.addPage();
+    }
+    doc.moveDown(2).fontSize(8).fillColor("#777").text(x.statementNote, 40, doc.y, { width: 515 });
   });
 }

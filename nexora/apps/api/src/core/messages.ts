@@ -167,6 +167,7 @@ const M: Record<string, Record<Locale, string>> = {
   "audit.role.updated": { pt: "Função alterada", en: "Role updated" },
   "audit.sale.canceled": { pt: "Venda anulada", en: "Sale canceled" },
   "audit.sale.payment_recorded": { pt: "Recebimento de venda a prazo registado", en: "Credit sale payment recorded" },
+  "audit.customer.statement_exported": { pt: "Extrato de cliente exportado", en: "Customer statement exported" },
   "audit.sale.created": { pt: "Venda registada", en: "Sale recorded" },
   "audit.security.keys_rotated": { pt: "Chave de encriptação rodada", en: "Encryption key rotated" },
   "audit.security.suspicious_login": { pt: "Entrada após tentativas falhadas", en: "Sign-in after failed attempts" },

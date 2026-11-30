@@ -2,7 +2,7 @@ import { useState } from "react";
 import { T, useI18n } from "../../lib/i18n";
 import { useOutletContext, useSearchParams } from "react-router-dom";
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { Plus, Trash2, Pencil, PackagePlus, Ban, Check, X, Paperclip, ArrowLeftRight } from "lucide-react";
+import { Plus, Trash2, Pencil, PackagePlus, Ban, Check, X, Paperclip, ArrowLeftRight, FileText } from "lucide-react";
 import { DocumentsModal } from "../../components/Documents";
 import { ImportModal } from "../../components/Import";
 import { BulkDeleteModal } from "../../components/Bulk";
@@ -62,6 +62,7 @@ export function Dashboard() {
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         {s && <Stat label="Vendas do mês" value={fmtMoney(s.month, cur)} hint={delta !== null ? `${delta >= 0 ? "+" : ""}${delta}% ${en ? "vs full previous month" : "vs mês anterior completo"}` : undefined} tone={delta !== null ? (delta >= 0 ? "up" : "down") : undefined} />}
         {data.finance && <Stat label="Resultado do mês" value={fmtMoney(data.finance.result, cur)} hint={en ? `${data.finance.pendingApprovals} expense(s) pending approval` : `${data.finance.pendingApprovals} despesa(s) por aprovar`} />}
+        {s && (s.receivablesOpen ?? 0) > 0 && <Stat label="A receber" value={fmtMoney(s.receivablesOpen, cur)} hint={s.receivablesOverdue ? `${en ? "overdue" : "vencido"}: ${fmtMoney(s.receivablesOverdue, cur)}` : undefined} tone={s.receivablesOverdue ? "down" : undefined} />}
         {data.inventory && <Stat label="Stock baixo" value={fmtNum(data.inventory.lowStock.length)} hint={en ? `of ${data.inventory.products} products` : `de ${data.inventory.products} produtos`} tone={data.inventory.lowStock.length ? "down" : undefined} />}
         {data.customers && <Stat label="Clientes" value={fmtNum(data.customers.total)} />}
         {data.employees && <Stat label="Funcionários ativos" value={fmtNum(data.employees.active)} />}
@@ -135,8 +136,11 @@ export function Customers() {
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [bulk, setBulk] = useState(false);
   const canBulk = can(me, "crm.delete") && w;
+  const [statement, setStatement] = useState<any | null>(null);
+  const canStatement = can(me, "sales.view") && me.modules.includes("sales");
   return (
     <>
+      {statement && <StatementModal customer={statement} onClose={() => setStatement(null)} />}
       {bulk && <BulkDeleteModal endpoint="/api/crm/customers/bulk-delete" ids={[...sel]} invalidate={[["customers"]]} onClose={() => setBulk(false)} onDone={(n) => { setBulk(false); setSel(new Set()); toast(`${n} ${tr("movido(s) para a lixeira.")}`); }} />}
       <PageHeader title="Clientes" subtitle="Cadastro e contactos comerciais." actions={can(me, "crm.create") && <><Button variant="secondary" disabled={!w} onClick={() => setImporting(true)}>Importar CSV</Button><Button disabled={!w} onClick={() => setEdit({})}><Plus className="h-4 w-4" /> <T>Novo cliente</T></Button></>} />
       <DataTable
@@ -153,6 +157,7 @@ export function Customers() {
           {
             key: "a", header: "", className: "text-right", render: (r: any) => (
               <div className="flex justify-end gap-1">
+                {canStatement && <Button size="sm" variant="ghost" onClick={() => setStatement(r)} aria-label={`${tr("Extrato de")} ${r.name}`}><FileText className="h-4 w-4" /></Button>}
                 <Button size="sm" variant="ghost" onClick={() => setDocs(r)} aria-label={`Documentos de ${r.name}`}><Paperclip className="h-4 w-4" /></Button>
                 {can(me, "crm.edit") && <Button size="sm" variant="ghost" disabled={!w} onClick={() => setEdit(r)} aria-label={`Editar ${r.name}`}><Pencil className="h-4 w-4" /></Button>}
                 {can(me, "crm.delete") && <Button size="sm" variant="ghost" disabled={!w} aria-label={`Eliminar ${r.name}`} onClick={async () => { if (await confirm("Eliminar cliente", <>O cliente <strong>{r.name}</strong> <T>vai para a lixeira e pode ser restaurado durante 30 dias.</T></>)) { await remove.mutateAsync(r.id); toast("Cliente movido para a lixeira."); } }}><Trash2 className="h-4 w-4" /></Button>}
@@ -459,6 +464,55 @@ function SaleForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => vo
 }
 
 /* ============================== Vendas a prazo ============================== */
+/** Extrato de conta corrente do cliente (vendas a prazo e recebimentos), com PDF. */
+function StatementModal({ customer, onClose }: { customer: any; onClose: () => void }) {
+  const me = useMeCtx();
+  const { tr } = useI18n();
+  const cur = me.tenant.currency;
+  const { data, error } = useApi<any>(["statement", customer.id], `/api/crm/customers/${customer.id}/statement`);
+  const levelTone: Record<string, "red" | "amber" | "green" | "gray"> = { high: "red", medium: "amber", low: "green", unknown: "gray" };
+  const levelLabel: Record<string, string> = { high: "Risco alto", medium: "Risco médio", low: "Risco baixo", unknown: "Sem histórico" };
+  return (
+    <Modal open onClose={onClose} title={`${tr("Extrato")} · ${customer.name}`} wide>
+      {error ? <ErrorText error={error} /> : !data ? <Loading /> : (
+        <div className="space-y-3 text-sm">
+          <div className="grid gap-2 sm:grid-cols-4">
+            <Stat label="Vendas a prazo" value={fmtMoney(data.totals.creditSales, cur)} />
+            <Stat label="Recebido" value={fmtMoney(data.totals.received, cur)} />
+            <Stat label="Saldo em dívida" value={fmtMoney(data.totals.outstanding, cur)} />
+            <Stat label="Vencido" value={fmtMoney(data.totals.overdue, cur)} tone={data.totals.overdue ? "down" : undefined} />
+          </div>
+          <p className="text-xs muted">{tr("Vendas pagas no ato")}: {fmtMoney(data.totals.cashSales, cur)} ({data.totals.cashSalesCount})</p>
+          {data.risk && <p><Badge tone={levelTone[data.risk.level]}>{levelLabel[data.risk.level]}</Badge> <span className="text-xs muted">{data.risk.reasons.join(" ")}</span></p>}
+          {!data.entries.length ? <p className="muted"><T>Sem vendas a prazo.</T></p> : (
+            <div className="max-h-80 overflow-auto">
+              <table className="w-full text-sm">
+                <thead><tr className="text-left text-xs uppercase muted"><th className="py-1 pr-3"><T>Data</T></th><th className="pr-3"><T>Referência</T></th><th className="pr-3"><T>Descrição</T></th><th className="pr-3 text-right"><T>Débito</T></th><th className="pr-3 text-right"><T>Crédito</T></th><th className="text-right"><T>Saldo</T></th></tr></thead>
+                <tbody>
+                  {data.entries.map((e: any, i: number) => (
+                    <tr key={i} className="border-t border-slate-100 dark:border-slate-800">
+                      <td className="py-1 pr-3 whitespace-nowrap">{fmtDate(e.date)}</td>
+                      <td className="pr-3 font-mono text-xs">{e.ref}</td>
+                      <td className="pr-3">{e.kind === "sale" ? `${tr("Venda a prazo")}${e.dueDate ? ` · ${tr("vence")} ${fmtDate(e.dueDate)}` : ""}` : e.description || tr("Recebimento")}</td>
+                      <td className="pr-3 text-right">{e.debit ? fmtMoney(e.debit, cur) : ""}</td>
+                      <td className="pr-3 text-right">{e.credit ? fmtMoney(e.credit, cur) : ""}</td>
+                      <td className="text-right font-medium">{fmtMoney(e.balance, cur)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <div className="flex justify-end gap-2">
+            <a className="rounded-lg border border-slate-300 px-3 py-2 text-sm hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" href={`/api/crm/customers/${customer.id}/statement.pdf`}><T>Descarregar PDF</T></a>
+            <Button variant="secondary" onClick={onClose}><T>Fechar</T></Button>
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
 function PaymentBadge({ p, dueDate }: { p: any; dueDate: string | null }) {
   const { tr } = useI18n();
   if (!p) return null;

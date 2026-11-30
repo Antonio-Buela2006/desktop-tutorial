@@ -118,3 +118,43 @@ export async function customerRisk(tenantId: string, scope?: SQL, now = new Date
     })),
   };
 }
+
+/* ---------------- Extrato de cliente ---------------- */
+export type StatementEntry = { date: string; kind: "sale" | "payment"; ref: string; description: string; debit: number; credit: number; balance: number; dueDate?: string | null };
+
+/**
+ * Extrato de conta corrente de um cliente: vendas a prazo (débito) e recebimentos (crédito) por ordem
+ * cronológica, com saldo acumulado; as vendas pagas no ato aparecem só no resumo (não afetam o saldo).
+ */
+export function buildStatement(
+  sales: { id: string; number: string; soldAt: Date; total: number; dueDate: string | null; amountPaid: number; paidAt: Date | null; status: string }[],
+  payments: { saleId: string; amount: number; paidOn: string; note: string }[],
+  now = new Date(),
+) {
+  const confirmed = sales.filter((s) => s.status === "confirmed");
+  const credit = confirmed.filter((s) => s.dueDate);
+  const cash = confirmed.filter((s) => !s.dueDate);
+  const num = new Map(credit.map((s) => [s.id, s.number]));
+  const raw = [
+    ...credit.map((s) => ({ date: s.soldAt.toISOString().slice(0, 10), order: 0, kind: "sale" as const, ref: s.number, description: s.number, debit: s.total, credit: 0, dueDate: s.dueDate })),
+    ...payments.filter((p) => num.has(p.saleId)).map((p) => ({ date: p.paidOn, order: 1, kind: "payment" as const, ref: num.get(p.saleId)!, description: p.note, debit: 0, credit: p.amount, dueDate: null })),
+  ].sort((a, b) => a.date.localeCompare(b.date) || a.order - b.order);
+  let balance = 0;
+  const entries: StatementEntry[] = raw.map(({ order: _o, ...e }) => {
+    balance = Math.round((balance + e.debit - e.credit) * 100) / 100;
+    return { ...e, balance };
+  });
+  const open = credit.map((s) => ({ s, st: paymentStatus(s, now) }));
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  return {
+    entries,
+    totals: {
+      cashSales: r2(cash.reduce((a, s) => a + s.total, 0)),
+      cashSalesCount: cash.length,
+      creditSales: r2(credit.reduce((a, s) => a + s.total, 0)),
+      received: r2(credit.reduce((a, s) => a + s.amountPaid, 0)),
+      outstanding: r2(open.reduce((a, x) => a + x.st.outstanding, 0)),
+      overdue: r2(open.filter((x) => x.st.status === "overdue").reduce((a, x) => a + x.st.outstanding, 0)),
+    },
+  };
+}

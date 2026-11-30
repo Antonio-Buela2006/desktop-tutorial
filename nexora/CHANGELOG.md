@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.26.0 — 2026-11-30
+- Extrato de cliente: conta corrente das vendas a prazo (débito) e dos recebimentos (crédito) por ordem cronológica, com saldo acumulado, totais (vendas a prazo, recebido, em dívida, vencido, vendas pagas no ato) e risco de atraso; PDF em PT/EN para enviar ao cliente, com a exportação registada na auditoria. Exige permissões de clientes e de vendas e respeita as unidades de quem consulta.
+- Dashboard: indicador "A receber" com o valor vencido.
+- 132 testes.
+
 ## 0.25.0 — 2026-11-30
 - Vendas a prazo (spec 9.8, "atrasos de clientes"):
   - na nova venda: pronto pagamento ou a prazo (dias); uma venda a prazo exige cliente;

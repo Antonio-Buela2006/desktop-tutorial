@@ -88,3 +88,44 @@ describe("vendas a prazo", () => {
     expect(chat.body.answer).toContain("Devedor Antigo");
   });
 });
+
+describe("extrato de cliente", () => {
+  it("lançamentos com saldo acumulado, totais, PDF e permissões", async () => {
+    const { buildStatement } = await import("../core/receivables.js");
+    const st = buildStatement(
+      [
+        { id: "a", number: "V-1", soldAt: new Date("2026-01-05T10:00:00Z"), total: 100, dueDate: "2026-02-04", amountPaid: 100, paidAt: new Date("2026-02-01T12:00:00Z"), status: "confirmed" },
+        { id: "b", number: "V-2", soldAt: new Date("2026-02-10T10:00:00Z"), total: 50, dueDate: "2026-03-12", amountPaid: 20, paidAt: null, status: "confirmed" },
+        { id: "c", number: "V-3", soldAt: new Date("2026-02-11T10:00:00Z"), total: 30, dueDate: null, amountPaid: 30, paidAt: new Date(), status: "confirmed" },
+        { id: "d", number: "V-4", soldAt: new Date("2026-02-12T10:00:00Z"), total: 999, dueDate: "2026-03-12", amountPaid: 0, paidAt: null, status: "canceled" },
+      ],
+      [{ saleId: "a", amount: 100, paidOn: "2026-02-01", note: "Transferência" }, { saleId: "b", amount: 20, paidOn: "2026-03-01", note: "" }],
+      new Date("2026-04-01T00:00:00Z"),
+    );
+    expect(st.entries.map((e) => [e.ref, e.debit, e.credit, e.balance])).toEqual([["V-1", 100, 0, 100], ["V-1", 0, 100, 0], ["V-2", 50, 0, 50], ["V-2", 0, 20, 30]]);
+    expect(st.totals).toEqual({ cashSales: 30, cashSalesCount: 1, creditSales: 150, received: 120, outstanding: 30, overdue: 30 });
+
+    const t = await signupCompany({ plan: "professional", modules: ["crm", "inventory", "sales"] });
+    const cust = (await t.client.post("/api/crm/customers", { name: "Cliente Extrato" })).body.id;
+    const p = (await t.client.post("/api/inventory/products", { sku: "EXT-1", name: "Extrato", unitPrice: 40, initialStock: 10 })).body.id;
+    const s = (await t.client.post("/api/sales/orders", { customerId: cust, lines: [{ productId: p, quantity: 2 }], dueDays: 15 })).body;
+    await t.client.post(`/api/sales/orders/${s.id}/payments`, { amount: 30, note: "Numerário" });
+    const r = await t.client.get(`/api/crm/customers/${cust}/statement`);
+    expect(r.body.customer.name).toBe("Cliente Extrato");
+    expect(r.body.totals).toMatchObject({ creditSales: 80, received: 30, outstanding: 50, overdue: 0 });
+    expect(r.body.entries.at(-1)).toMatchObject({ kind: "payment", credit: 30, balance: 50, description: "Numerário" });
+    const { getApp } = await import("./helpers.js");
+    const pdf = await (await getApp()).inject({ method: "GET", url: `/api/crm/customers/${cust}/statement.pdf`, headers: { cookie: t.client.cookie } });
+    expect(pdf.statusCode).toBe(200);
+    expect(pdf.rawPayload.subarray(0, 4).toString()).toBe("%PDF");
+    // sem permissão de vendas, não há extrato; outra empresa não vê o cliente
+    const { addMember } = await import("./helpers.js");
+    const hr = await addMember(t.client, ["gestor_rh"]);
+    expect((await hr.client.get(`/api/crm/customers/${cust}/statement`)).status).toBe(403);
+    const other = await signupCompany({ plan: "professional", modules: ["crm", "inventory", "sales"] });
+    expect((await other.client.get(`/api/crm/customers/${cust}/statement`)).status).toBe(404);
+    // o dashboard mostra o valor em aberto
+    const d = (await t.client.get("/api/dashboard")).body;
+    expect(d.sales.receivablesOpen).toBeGreaterThanOrEqual(50);
+  });
+});

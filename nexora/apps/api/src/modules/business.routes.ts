@@ -8,7 +8,8 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lte, or, sql as
 import { z } from "zod";
 import { db, type DbOrTx } from "../db/client.js";
 import { customers, employees, financeTransactions, products, salePayments, salesOrders, stockLevels, stockMovements, stockTransfers, type SaleLine } from "../db/schema.js";
-import { customerRisk, paymentStatus, receivables } from "../core/receivables.js";
+import { buildStatement, customerRisk, paymentStatus, receivables } from "../core/receivables.js";
+import { buildStatementPdf, docLocale } from "../core/documents.js";
 import { applyMove, centralQty, lockProduct, transfer } from "../core/inventory.js";
 import { randomUUID } from "node:crypto";
 import { inTransitByProduct } from "./transfers.routes.js";
@@ -84,7 +85,8 @@ export async function dashboardKpis(ctx: Ctx, branchId?: string) {
       .where(and(eq(salesOrders.tenantId, ctx.tenant.id), eq(salesOrders.status, "confirmed"), isNull(salesOrders.deletedAt), gte(salesOrders.soldAt, monthStart), salesBranch));
     const [prev] = await db.select({ total: sum(salesOrders.total) }).from(salesOrders)
       .where(and(eq(salesOrders.tenantId, ctx.tenant.id), eq(salesOrders.status, "confirmed"), isNull(salesOrders.deletedAt), gte(salesOrders.soldAt, prevStart), lte(salesOrders.soldAt, monthStart), salesBranch));
-    out.sales = { month: Number(cur.total ?? 0), orders: cur.n, previousMonth: Number(prev.total ?? 0) };
+    const rec = await receivables(ctx.tenant.id, salesBranch);
+    out.sales = { month: Number(cur.total ?? 0), orders: cur.n, previousMonth: Number(prev.total ?? 0), receivablesOpen: rec.total, receivablesOverdue: rec.overdue };
     out.salesByMonth = await monthlySales(ctx.tenant.id, 6, salesBranch);
   }
   if (can(ctx, "inventory.view")) {
@@ -430,6 +432,39 @@ export async function businessRoutes(app: FastifyInstance) {
       await audit({ ...auditBase(ctx), action: "sale.canceled", entityType: "sale", entityId: id, summary: `Venda ${o.number} anulada; stock reposto.` }, tx);
       return { ok: true };
     });
+  });
+
+  /* Extrato de cliente (conta corrente das vendas a prazo) */
+  async function statementOf(ctx: Ctx, customerId: string) {
+    const [c] = await db.select().from(customers).where(and(eq(customers.id, customerId), eq(customers.tenantId, ctx.tenant.id), isNull(customers.deletedAt)));
+    if (!c) throw notFound();
+    const scope = branchCondition(ctx, salesOrders.branchId);
+    const sales = await db.select().from(salesOrders).where(and(eq(salesOrders.tenantId, ctx.tenant.id), eq(salesOrders.customerId, customerId), isNull(salesOrders.deletedAt), scope));
+    const ids = sales.map((s) => s.id);
+    const pays = ids.length ? await db.select().from(salePayments).where(and(eq(salePayments.tenantId, ctx.tenant.id), inArray(salePayments.saleId, ids))) : [];
+    const st = buildStatement(sales, pays);
+    const risk = (await customerRisk(ctx.tenant.id, scope, new Date(), asLocale(ctx.user.locale))).customers.find((x) => x.customerId === customerId) ?? null;
+    return { customer: { id: c.id, name: c.name, taxId: c.taxId, email: c.email, phone: c.phone }, ...st, risk };
+  }
+
+  app.get("/api/crm/customers/:id/statement", async (req) => {
+    const ctx = requireCtx(req);
+    authorize(ctx, "crm.view");
+    authorize(ctx, "sales.view");
+    const { id } = parse(uuidParam, req.params);
+    return statementOf(ctx, id);
+  });
+
+  app.get("/api/crm/customers/:id/statement.pdf", async (req, reply) => {
+    const ctx = requireCtx(req);
+    authorize(ctx, "crm.view", "export");
+    authorize(ctx, "sales.view", "export");
+    const { id } = parse(uuidParam, req.params);
+    const st = await statementOf(ctx, id);
+    const pdf = await buildStatementPdf(st, { company: ctx.tenant.legalName || ctx.tenant.name, taxId: ctx.tenant.taxId, currency: ctx.tenant.currency }, docLocale(ctx.user.locale));
+    await audit({ ...auditBase(ctx), action: "customer.statement_exported", entityType: "customer", entityId: id, summary: `Extrato do cliente ${st.customer.name} exportado em PDF.` });
+    reply.header("content-type", "application/pdf").header("content-disposition", `attachment; filename="extrato-${id.slice(0, 8)}.pdf"`).header("cache-control", "private, no-store");
+    return pdf;
   });
 
   /* Vendas a prazo: recebimentos, contas a receber e risco de atraso por cliente */

@@ -36,6 +36,7 @@
 2. "Importar CSV" carrega muitos clientes de uma vez, com pré-visualização linha a linha antes de gravar.
 3. Selecione várias linhas e use "Eliminar selecionados" para eliminar em lote, com pré-visualização.
 4. O clipe anexa documentos ao cliente.
+5. O ícone de documento abre o extrato do cliente: vendas a prazo, recebimentos, saldo em dívida e risco de atraso, com PDF para enviar ao cliente.
 
 **Bom saber**
 

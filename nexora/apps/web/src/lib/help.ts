@@ -25,13 +25,13 @@ export const HELP: Record<string, Bi> = {
     pt: {
       title: "Clientes",
       intro: "Cadastro de clientes e contactos comerciais.",
-      steps: ["\"Novo cliente\" para criar; o lápis edita e o caixote move para a lixeira.", "\"Importar CSV\" carrega muitos clientes de uma vez, com pré-visualização linha a linha antes de gravar.", "Selecione várias linhas e use \"Eliminar selecionados\" para eliminar em lote, com pré-visualização.", "O clipe anexa documentos ao cliente."],
+      steps: ["\"Novo cliente\" para criar; o lápis edita e o caixote move para a lixeira.", "\"Importar CSV\" carrega muitos clientes de uma vez, com pré-visualização linha a linha antes de gravar.", "Selecione várias linhas e use \"Eliminar selecionados\" para eliminar em lote, com pré-visualização.", "O clipe anexa documentos ao cliente.", "O ícone de documento abre o extrato do cliente: vendas a prazo, recebimentos, saldo em dívida e risco de atraso, com PDF para enviar ao cliente."],
       tips: ["Clique nos cabeçalhos \"Nome\" e \"Criado\" para ordenar.", "Os clientes eliminados podem ser restaurados na Lixeira durante o prazo configurado."],
     },
     en: {
       title: "Customers",
       intro: "Customer records and business contacts.",
-      steps: ["\"New customer\" to create; the pencil edits and the bin moves to the trash.", "\"Import CSV\" loads many customers at once, with a line-by-line preview before saving.", "Select several rows and use \"Delete selected\" to bulk delete, with a preview.", "The paperclip attaches documents to the customer."],
+      steps: ["\"New customer\" to create; the pencil edits and the bin moves to the trash.", "\"Import CSV\" loads many customers at once, with a line-by-line preview before saving.", "Select several rows and use \"Delete selected\" to bulk delete, with a preview.", "The paperclip attaches documents to the customer.", "The document icon opens the customer statement: credit sales, payments, balance due and late-payment risk, with a PDF to send to the customer."],
       tips: ["Click the \"Name\" and \"Created\" headers to sort.", "Deleted customers can be restored from the Trash during the configured period."],
     },
   },
