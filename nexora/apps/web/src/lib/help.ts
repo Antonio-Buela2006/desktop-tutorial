@@ -52,15 +52,15 @@ export const HELP: Record<string, Bi> = {
   "/app/sales": {
     pt: {
       title: "Vendas",
-      intro: "Registo de vendas com baixa automática de stock da unidade da venda.",
-      steps: ["\"Nova venda\": escolha o cliente (opcional), os produtos e as quantidades.", "Uma venda pode ser anulada; o stock é reposto na mesma localização.", "Use o seletor de unidade para filtrar."],
-      tips: ["Não é possível vender mais do que o stock disponível na localização.", "As vendas não substituem faturação fiscal certificada (pendente de validação local)."],
+      intro: "Registo de vendas com baixa automática de stock da unidade da venda, a pronto ou a prazo, e contas a receber.",
+      steps: ["\"Nova venda\": escolha o cliente, os produtos e as quantidades; em \"Pagamento\" escolha pronto pagamento ou a prazo (com o número de dias).", "Nas vendas a prazo, \"Recebimento\" regista pagamentos totais ou parciais.", "Separador \"Contas a receber\": valores em aberto por antiguidade (por vencer, 1–30, 31–60, 61–90 e mais de 90 dias) e risco de atraso por cliente.", "Uma venda pode ser anulada; o stock é reposto na mesma localização."],
+      tips: ["Uma venda a prazo tem de ter cliente e, com recebimentos registados, já não pode ser anulada.", "O risco de atraso é uma estimativa a partir do histórico de pagamentos da empresa; não bloqueia vendas.", "Não é possível vender mais do que o stock disponível na localização.", "As vendas não substituem faturação fiscal certificada (pendente de validação local)."],
     },
     en: {
       title: "Sales",
-      intro: "Sales recording with automatic stock deduction from the sale's branch.",
-      steps: ["\"New sale\": choose the customer (optional), products and quantities.", "A sale can be canceled; stock is returned to the same location.", "Use the branch selector to filter."],
-      tips: ["You cannot sell more than the stock available at the location.", "Sales do not replace certified tax invoicing (pending local validation)."],
+      intro: "Sales recording with automatic stock deduction from the sale's branch, paid now or on credit, and receivables.",
+      steps: ["\"New sale\": choose the customer, products and quantities; under \"Payment\" choose pay now or on credit (with the number of days).", "For credit sales, \"Payment\" records full or partial payments.", "\"Receivables\" tab: open amounts by age (not yet due, 1–30, 31–60, 61–90 and 90+ days) and late-payment risk by customer.", "A sale can be canceled; stock is returned to the same location."],
+      tips: ["A credit sale needs a customer and, once payments are recorded, can no longer be canceled.", "Late-payment risk is an estimate from the company's payment history; it does not block sales.", "You cannot sell more than the stock available at the location.", "Sales do not replace certified tax invoicing (pending local validation)."],
     },
   },
   "/app/finance": {

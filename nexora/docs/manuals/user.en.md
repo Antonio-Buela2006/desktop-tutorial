@@ -61,16 +61,19 @@
 
 ## Sales
 
-`/app/sales` — Sales recording with automatic stock deduction from the sale's branch.
+`/app/sales` — Sales recording with automatic stock deduction from the sale's branch, paid now or on credit, and receivables.
 
 **How to**
 
-1. "New sale": choose the customer (optional), products and quantities.
-2. A sale can be canceled; stock is returned to the same location.
-3. Use the branch selector to filter.
+1. "New sale": choose the customer, products and quantities; under "Payment" choose pay now or on credit (with the number of days).
+2. For credit sales, "Payment" records full or partial payments.
+3. "Receivables" tab: open amounts by age (not yet due, 1–30, 31–60, 61–90 and 90+ days) and late-payment risk by customer.
+4. A sale can be canceled; stock is returned to the same location.
 
 **Good to know**
 
+- A credit sale needs a customer and, once payments are recorded, can no longer be canceled.
+- Late-payment risk is an estimate from the company's payment history; it does not block sales.
 - You cannot sell more than the stock available at the location.
 - Sales do not replace certified tax invoicing (pending local validation).
 

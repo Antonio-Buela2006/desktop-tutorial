@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.25.0 — 2026-11-30
+- Vendas a prazo (spec 9.8, "atrasos de clientes"):
+  - na nova venda: pronto pagamento ou a prazo (dias); uma venda a prazo exige cliente;
+  - recebimentos totais ou parciais, sem exceder o valor em falta nem datas futuras; uma venda a prazo com recebimentos não pode ser anulada;
+  - estado de pagamento na lista de vendas (paga, em aberto, parcial, vencida há N dias);
+  - separador "Contas a receber": valores em aberto por antiguidade (por vencer, 1–30, 31–60, 61–90, +90 dias) e lista por receber.
+- Risco de atraso por cliente (alto, médio, baixo ou sem histórico), com justificação em PT/EN a partir do histórico de pagamentos da própria empresa; estimativa que não bloqueia vendas.
+- Assistente: ferramenta `customer_payment_risk` ("Que clientes pagam com atraso?").
+- Alerta semanal de vendas a prazo vencidas (configurável e silenciável; entra no escalonamento).
+- Dados de demonstração com vendas a prazo, recebimentos e um cliente que paga tarde; as vendas existentes ficam pagas no ato.
+- 131 testes.
+
 ## 0.24.0 — 2026-11-26
 - Acessos suspeitos (spec 10.2):
   - entrar com sucesso depois de 3 ou mais tentativas de palavra-passe errada avisa o titular, na aplicação e por e-mail, com o número de tentativas e o IP, e fica auditado (`security.suspicious_login`);

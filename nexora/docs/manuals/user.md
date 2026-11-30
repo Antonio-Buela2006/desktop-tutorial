@@ -61,16 +61,19 @@
 
 ## Vendas
 
-`/app/sales` — Registo de vendas com baixa automática de stock da unidade da venda.
+`/app/sales` — Registo de vendas com baixa automática de stock da unidade da venda, a pronto ou a prazo, e contas a receber.
 
 **Como fazer**
 
-1. "Nova venda": escolha o cliente (opcional), os produtos e as quantidades.
-2. Uma venda pode ser anulada; o stock é reposto na mesma localização.
-3. Use o seletor de unidade para filtrar.
+1. "Nova venda": escolha o cliente, os produtos e as quantidades; em "Pagamento" escolha pronto pagamento ou a prazo (com o número de dias).
+2. Nas vendas a prazo, "Recebimento" regista pagamentos totais ou parciais.
+3. Separador "Contas a receber": valores em aberto por antiguidade (por vencer, 1–30, 31–60, 61–90 e mais de 90 dias) e risco de atraso por cliente.
+4. Uma venda pode ser anulada; o stock é reposto na mesma localização.
 
 **Bom saber**
 
+- Uma venda a prazo tem de ter cliente e, com recebimentos registados, já não pode ser anulada.
+- O risco de atraso é uma estimativa a partir do histórico de pagamentos da empresa; não bloqueia vendas.
 - Não é possível vender mais do que o stock disponível na localização.
 - As vendas não substituem faturação fiscal certificada (pendente de validação local).
 

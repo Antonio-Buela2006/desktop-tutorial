@@ -114,6 +114,8 @@ export type AlertSettings = {
   salesDrop: boolean;
   salesDropPct: number; // queda do mês vs média dos 3 anteriores (projeção)
   emailCritical: boolean; // enviar também por e-mail os alertas críticos
+  /** Avisar de vendas a prazo vencidas por receber (resumo semanal). */
+  overdueReceivables?: boolean;
   /** Horas sem leitura até o alerta subir aos administradores (0 = sem escalonamento). */
   escalateAfterHours?: number;
   /** Códigos das funções que recebem os alertas (vazio = todas as pessoas com permissão sobre a área). */
@@ -719,11 +721,32 @@ export const salesOrders = pgTable(
     total: money("total").notNull(),
     status: text("status").notNull().default("confirmed"), // confirmed | canceled
     soldAt: ts("sold_at").notNull().defaultNow(),
+    /** Venda a prazo: data de vencimento. Null = pronto pagamento (paga no ato). */
+    dueDate: date("due_date"),
+    amountPaid: money("amount_paid").notNull().default(0),
+    /** Data em que ficou totalmente paga. */
+    paidAt: ts("paid_at"),
     createdBy: uuid("created_by"),
     createdAt: createdAt(),
     deletedAt: ts("deleted_at"),
   },
-  (t) => [index("sales_tenant_sold").on(t.tenantId, t.soldAt)],
+  (t) => [index("sales_tenant_sold").on(t.tenantId, t.soldAt), index("sales_tenant_due").on(t.tenantId, t.dueDate)],
+);
+
+/** Recebimentos de vendas a prazo (pagamentos parciais ou totais). */
+export const salePayments = pgTable(
+  "sale_payments",
+  {
+    id: id(),
+    tenantId: uuid("tenant_id").notNull().references(() => tenants.id),
+    saleId: uuid("sale_id").notNull().references(() => salesOrders.id),
+    amount: money("amount").notNull(),
+    paidOn: date("paid_on").notNull(),
+    note: text("note").notNull().default(""),
+    createdBy: uuid("created_by"),
+    createdAt: createdAt(),
+  },
+  (t) => [index("sale_payments_sale").on(t.saleId)],
 );
 
 export const financeTransactions = pgTable(

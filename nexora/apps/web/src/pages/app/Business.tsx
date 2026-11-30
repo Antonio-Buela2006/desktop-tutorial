@@ -376,6 +376,10 @@ function AdjustForm({ value, onClose, onSaved }: { value: any | null; onClose: (
 /* ============================== Vendas ============================== */
 export function Sales() {
   const me = useMeCtx();
+  const { tr } = useI18n();
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState(params.get("tab") === "receivables" ? "receivables" : "sales");
+  const [paying, setPaying] = useState<any | null>(null);
   const [branch, setBranch] = useState("");
   const branches = useBranches();
   const list = useList("sales", "/api/sales/orders", branch ? { branchId: branch } : {});
@@ -388,18 +392,28 @@ export function Sales() {
   return (
     <>
       <PageHeader title="Vendas" subtitle="Cada venda dá baixa de stock automaticamente, numa única transação." actions={can(me, "sales.create") && <Button disabled={!w} onClick={() => setCreating(true)}><Plus className="h-4 w-4" /> <T>Nova venda</T></Button>} />
-      <DataTable sort={list.sort} onSort={list.onSort} rows={list.data?.items} total={list.data?.total} page={list.page} pageSize={20} onPage={list.setPage} loading={list.isLoading} error={list.error} search={list.q} onSearch={list.setQ}
+      <div className="mb-4 flex gap-1 border-b border-slate-200 dark:border-slate-800" role="tablist">
+        {[["sales", "Vendas"], ["receivables", "Contas a receber"]].map(([k, l]) => (
+          <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`border-b-2 px-3 py-2 text-sm ${tab === k ? "border-brand-600 font-medium text-brand-700 dark:text-brand-100" : "border-transparent muted"}`}><T>{l}</T></button>
+        ))}
+      </div>
+      {tab === "receivables" ? <Receivables onPay={setPaying} /> : <DataTable sort={list.sort} onSort={list.onSort} rows={list.data?.items} total={list.data?.total} page={list.page} pageSize={20} onPage={list.setPage} loading={list.isLoading} error={list.error} search={list.q} onSearch={list.setQ}
         toolbar={<BranchSelect value={branch} onChange={setBranch} />}
         columns={[
           ...(branches.length ? [{ key: "branch", header: "Unidade", render: (r: any) => branches.find((b) => b.id === r.branchId)?.name ?? "—" }] : []),
-          { key: "number", header: "N.º", sortable: true, render: (r: any) => <span className="font-mono text-xs">{r.number}</span> },
+          { key: "number", header: "N.º", sortable: true, render: (r: any) => <span className="whitespace-nowrap font-mono text-xs">{r.number}</span> },
           { key: "soldAt", header: "Data", sortable: true, render: (r: any) => fmtDate(r.soldAt) },
           { key: "customer", header: "Cliente", sortable: true, render: (r: any) => r.customer ?? "Consumidor final" },
           { key: "lines", header: "Itens", render: (r: any) => r.lines.map((l: any) => `${l.quantity}× ${l.name}`).join(", ") },
           { key: "total", header: "Total", sortable: true, render: (r: any) => <strong>{fmtMoney(r.total, cur)}</strong> },
           { key: "status", header: "Estado", render: (r: any) => <Badge tone={r.status === "confirmed" ? "green" : "gray"}>{r.status === "confirmed" ? "Confirmada" : "Anulada"}</Badge> },
-          { key: "a", header: "", className: "text-right", render: (r: any) => r.status === "confirmed" && can(me, "sales.cancel") && <Button size="sm" variant="ghost" disabled={!w} aria-label={`Anular ${r.number}`} onClick={async () => { if (await confirm("Anular venda", `A venda ${r.number} será anulada e o stock reposto.`)) { await cancel.mutateAsync(r.id); toast("Venda anulada."); } }}><Ban className="h-4 w-4" /></Button> },
-        ]} />
+          { key: "payment", header: "Pagamento", render: (r: any) => r.status === "confirmed" && <PaymentBadge p={r.payment} dueDate={r.dueDate} /> },
+          { key: "a", header: "", className: "text-right", render: (r: any) => r.status === "confirmed" && <div className="flex justify-end gap-1">
+            {r.dueDate && r.payment?.status !== "paid" && can(me, "sales.create") && <Button size="sm" variant="secondary" disabled={!w} onClick={() => setPaying(r)}>{tr("Recebimento")}</Button>}
+            {can(me, "sales.cancel") && <Button size="sm" variant="ghost" disabled={!w} aria-label={`Anular ${r.number}`} onClick={async () => { if (await confirm("Anular venda", `A venda ${r.number} será anulada e o stock reposto.`)) { await cancel.mutateAsync(r.id); toast("Venda anulada."); } }}><Ban className="h-4 w-4" /></Button>}
+          </div> },
+        ]} />}
+      {paying && <PaymentForm sale={paying} onClose={() => setPaying(null)} onSaved={() => { setPaying(null); toast("Recebimento registado."); }} />}
       {creating && <SaleForm onClose={() => setCreating(false)} onSaved={() => { setCreating(false); toast("Venda registada."); }} />}
       {dialog}{toastEl}
     </>
@@ -413,12 +427,14 @@ function SaleForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => vo
   const [customerId, setCustomerId] = useState("");
   const [branchId, setBranchId] = useState(me.membership.branchScope?.length === 1 ? me.membership.branchScope[0] : "");
   const [lines, setLines] = useState([{ productId: "", quantity: 1 }]);
-  const save = useAction((v: any) => post("/api/sales/orders", v), [["sales"], ["products"], ["dashboard"]]);
+  const [credit, setCredit] = useState(false);
+  const [dueDays, setDueDays] = useState(30);
+  const save = useAction((v: any) => post("/api/sales/orders", v), [["sales"], ["products"], ["dashboard"], ["receivables"], ["customer-risk"]]);
   const items = prods.data?.items ?? [];
   const total = lines.reduce((s, l) => s + (items.find((p: any) => p.id === l.productId)?.unitPrice ?? 0) * l.quantity, 0);
   return (
     <Modal open onClose={onClose} title="Nova venda" wide>
-      <form className="space-y-3" onSubmit={async (e) => { e.preventDefault(); await save.mutateAsync({ customerId: customerId || undefined, branchId: branchId || null, lines: lines.filter((l) => l.productId) }); onSaved(); }}>
+      <form className="space-y-3" onSubmit={async (e) => { e.preventDefault(); await save.mutateAsync({ customerId: customerId || undefined, branchId: branchId || null, lines: lines.filter((l) => l.productId), ...(credit ? { dueDays } : {}) }); onSaved(); }}>
         {save.error && <ErrorText error={save.error} />}
         <div className="[&_select]:w-full"><BranchField value={branchId} onChange={setBranchId} /></div>
         {custs.data && <Field label="Cliente"><Select value={customerId} onChange={(e) => setCustomerId(e.target.value)}><option value="">Consumidor final</option>{custs.data.items.map((c: any) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>}
@@ -430,10 +446,106 @@ function SaleForm({ onClose, onSaved }: { onClose: () => void; onSaved: () => vo
           </div>
         ))}
         <Button type="button" variant="secondary" size="sm" onClick={() => setLines([...lines, { productId: "", quantity: 1 }])}><Plus className="h-4 w-4" /> <T>Linha</T></Button>
+        <div className="flex flex-wrap items-end gap-3">
+          <Field label="Pagamento"><Select value={credit ? "credit" : "now"} onChange={(e) => setCredit(e.target.value === "credit")}><option value="now">Pronto pagamento</option><option value="credit">A prazo</option></Select></Field>
+          {credit && <Field label="Prazo (dias)"><Input type="number" min={1} max={365} className="w-24" value={dueDays} onChange={(e) => setDueDays(Math.max(1, Math.min(365, Math.floor(+e.target.value || 1))))} /></Field>}
+          {credit && !customerId && <p className="pb-2 text-xs text-amber-700 dark:text-amber-400"><T>Uma venda a prazo tem de ter cliente.</T></p>}
+        </div>
         <p className="text-right text-lg font-semibold">Total: {fmtMoney(total, me.tenant.currency)}</p>
-        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}><T>Cancelar</T></Button><Button loading={save.isPending}><T>Registar venda</T></Button></div>
+        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}><T>Cancelar</T></Button><Button loading={save.isPending} disabled={credit && !customerId}><T>Registar venda</T></Button></div>
       </form>
     </Modal>
+  );
+}
+
+/* ============================== Vendas a prazo ============================== */
+function PaymentBadge({ p, dueDate }: { p: any; dueDate: string | null }) {
+  const { tr } = useI18n();
+  if (!p) return null;
+  if (p.status === "paid") return <Badge tone="green">{dueDate ? "Paga" : "Paga no ato"}</Badge>;
+  if (p.status === "overdue") return <Badge tone="red">{`${tr("Vencida há")} ${p.daysOverdue} ${tr("dias")}`}</Badge>;
+  return <Badge tone={p.status === "partial" ? "amber" : "blue"}>{`${tr(p.status === "partial" ? "Parcial" : "Em aberto")} · ${tr("vence")} ${fmtDate(dueDate!)}`}</Badge>;
+}
+
+function PaymentForm({ sale, onClose, onSaved }: { sale: any; onClose: () => void; onSaved: () => void }) {
+  const me = useMeCtx();
+  const outstanding = sale.payment?.outstanding ?? sale.outstanding ?? 0;
+  const [amount, setAmount] = useState<number>(outstanding);
+  const [paidOn, setPaidOn] = useState(new Date().toISOString().slice(0, 10));
+  const [note, setNote] = useState("");
+  const save = useAction((v: any) => post(`/api/sales/orders/${sale.id}/payments`, v), [["sales"], ["receivables"], ["customer-risk"]]);
+  return (
+    <Modal open onClose={onClose} title={`Recebimento · ${sale.number}`}>
+      <form className="space-y-3" onSubmit={async (e) => { e.preventDefault(); await save.mutateAsync({ amount, paidOn, note }); onSaved(); }}>
+        {save.error && <ErrorText error={save.error} />}
+        <p className="text-sm muted"><T>Em falta</T>: <strong>{fmtMoney(outstanding, me.tenant.currency)}</strong></p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="Valor recebido"><Input type="number" min={0.01} step={0.01} max={outstanding} required value={amount} onChange={(e) => setAmount(+e.target.value)} /></Field>
+          <Field label="Data"><Input type="date" required max={new Date().toISOString().slice(0, 10)} value={paidOn} onChange={(e) => setPaidOn(e.target.value)} /></Field>
+        </div>
+        <Field label="Nota (opcional)"><Input value={note} maxLength={200} onChange={(e) => setNote(e.target.value)} placeholder="Transferência, numerário…" /></Field>
+        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button loading={save.isPending}>Registar recebimento</Button></div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Contas a receber por antiguidade e risco de atraso por cliente (spec 9.8). */
+function Receivables({ onPay }: { onPay: (s: any) => void }) {
+  const me = useMeCtx();
+  const { tr } = useI18n();
+  const cur = me.tenant.currency;
+  const rec = useApi<any>(["receivables"], "/api/sales/receivables");
+  const risk = useApi<any>(["customer-risk"], "/api/sales/customer-risk");
+  const w = me.subscription.caps.write;
+  if (rec.error) return <ErrorState error={rec.error} />;
+  if (!rec.data) return <Loading />;
+  const buckets: [string, string][] = [["current", "Por vencer"], ["d1_30", "1–30 dias"], ["d31_60", "31–60 dias"], ["d61_90", "61–90 dias"], ["d90_plus", "+90 dias"]];
+  const levelTone: Record<string, "red" | "amber" | "green" | "gray"> = { high: "red", medium: "amber", low: "green", unknown: "gray" };
+  const levelLabel: Record<string, string> = { high: "Risco alto", medium: "Risco médio", low: "Risco baixo", unknown: "Sem histórico" };
+  return (
+    <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <Stat label="Em aberto" value={fmtMoney(rec.data.total, cur)} />
+        {buckets.map(([k, l]) => <Stat key={k} label={l} value={fmtMoney(rec.data.aging[k], cur)} tone={k !== "current" && rec.data.aging[k] > 0 ? "down" : undefined} />)}
+      </div>
+      <Card title="Vendas a prazo por receber">
+        {!rec.data.items.length ? <p className="text-sm muted"><T>Não há vendas a prazo por receber.</T></p> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-sm">
+              <thead><tr className="text-left text-xs uppercase muted"><th className="py-1 pr-3"><T>N.º</T></th><th className="pr-3"><T>Cliente</T></th><th className="pr-3"><T>Vencimento</T></th><th className="pr-3"><T>Em falta</T></th><th className="pr-3"><T>Estado</T></th><th /></tr></thead>
+              <tbody>
+                {rec.data.items.map((r: any) => (
+                  <tr key={r.id} className="border-t border-slate-100 dark:border-slate-800">
+                    <td className="py-1.5 pr-3 font-mono text-xs">{r.number}</td>
+                    <td className="pr-3">{r.customer ?? "—"}</td>
+                    <td className="pr-3">{fmtDate(r.dueDate)}</td>
+                    <td className="pr-3"><strong>{fmtMoney(r.outstanding, cur)}</strong></td>
+                    <td className="pr-3"><PaymentBadge p={r} dueDate={r.dueDate} /></td>
+                    <td className="text-right">{can(me, "sales.create") && <Button size="sm" variant="secondary" disabled={!w} onClick={() => onPay(r)}>{tr("Recebimento")}</Button>}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+      {risk.data && (
+        <Card title="Risco de atraso por cliente">
+          <p className="mb-2 text-xs muted">{tr(risk.data.method)} {risk.data.limitations.map((l: string) => tr(l)).join(" ")}</p>
+          {!risk.data.customers.length ? <p className="text-sm muted"><T>Ainda não há vendas a prazo.</T></p> : (
+            <ul className="divide-y divide-slate-100 text-sm dark:divide-slate-800">
+              {risk.data.customers.map((c: any) => (
+                <li key={c.customerId} className="flex flex-wrap items-start justify-between gap-2 py-2">
+                  <span><strong>{c.name}</strong><span className="block text-xs muted">{c.reasons.join(" ")}</span></span>
+                  <Badge tone={levelTone[c.level]}>{levelLabel[c.level]}</Badge>
+                </li>
+              ))}
+            </ul>
+          )}
+        </Card>
+      )}
+    </div>
   );
 }
 

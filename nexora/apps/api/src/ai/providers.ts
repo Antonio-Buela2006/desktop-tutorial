@@ -65,6 +65,19 @@ export const localProvider: AIProvider = {
       const r = await callTool("record_expense", { amount, category: (expense[2] ?? "Diversos").trim() || "Diversos", description: message.slice(0, 200), occurredOn: new Date().toISOString().slice(0, 10) });
       out.push(r.pendingApproval ? (en ? "Expense proposed — financial movements require human approval." : "Despesa proposta — movimentos financeiros exigem aprovação humana.") : r.error ?? "OK");
     }
+    // Contas a receber e risco de atraso de clientes (spec 9.8)
+    if (/(atras|d[íi]vida|cobran|a receber|receb[íi]ve|overdue|receivable|late pay|pagam.*clientes?)/.test(m)) {
+      if (!has("customer_payment_risk")) return { text: deny, provider: "local", model: null };
+      const d = (await callTool("customer_payment_risk", {})).data as any;
+      const risky = (d?.customers ?? []).filter((c: any) => c.level === "high" || c.level === "medium").slice(0, 5);
+      out.push(
+        (en ? `Receivables: ${fmt(d.receivables.total)} outstanding, ${fmt(d.receivables.overdue)} overdue.` : `Contas a receber: ${fmt(d.receivables.total)} em aberto, ${fmt(d.receivables.overdue)} vencidos.`) +
+          (risky.length
+            ? (en ? "\nCustomers at risk of paying late (estimate):\n" : "\nClientes com risco de atraso (estimativa):\n") + risky.map((c: any) => `• ${c.name}: ${c.level === "high" ? (en ? "high" : "alto") : en ? "medium" : "médio"} — ${c.reasons.join(" ")}`).join("\n")
+            : en ? "\nNo customer currently shows a late-payment pattern." : "\nNenhum cliente mostra, para já, um padrão de atraso.") +
+          `\n${en ? "Method" : "Método"}: ${d.method}`,
+      );
+    }
     // Recomendações personalizadas (aprendizagem contextual, spec 9.6)
     if (!forecastKind && /(recomend|sugest|dica|conselho|recommend|suggest|advice|tips|padr[õo]es|pattern|h[áa]bitos)/.test(m)) {
       if (!has("company_profile"))

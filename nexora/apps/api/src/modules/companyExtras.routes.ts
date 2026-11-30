@@ -32,6 +32,7 @@ export const DEFAULT_ALERTS: AlertSettings = {
   emailCritical: true,
   escalateAfterHours: 24,
   recipientRoles: [],
+  overdueReceivables: true,
 };
 
 /** Tipos de notificação que o utilizador pode silenciar (os restantes são obrigatórios). */
@@ -39,6 +40,8 @@ export const MUTABLE_TYPES = [
   { type: "ai.alert.low_stock", label: "Alertas de stock baixo" },
   { type: "ai.alert.expense", label: "Alertas de despesas anormais" },
   { type: "ai.alert.sales_drop", label: "Alertas de queda de vendas" },
+  { type: "ai.alert.overdue_receivables", label: "Alertas de vendas a prazo vencidas" },
+  { type: "inventory.transfer_request", label: "Guias de transferência a aguardar aprovação" },
   { type: "ai.approval", label: "Ações da IA a aguardar aprovação" },
   { type: "finance.approval", label: "Despesas a aguardar aprovação" },
 ];
@@ -125,6 +128,7 @@ export async function companyExtrasRoutes(app: FastifyInstance) {
         salesDropPct: z.number().int().min(5).max(90),
         emailCritical: z.boolean(),
         escalateAfterHours: z.number().int().min(0).max(168).default(24),
+        overdueReceivables: z.boolean().default(true),
         recipientRoles: z.array(z.string().max(60)).max(30).default([]),
       }),
       req.body,

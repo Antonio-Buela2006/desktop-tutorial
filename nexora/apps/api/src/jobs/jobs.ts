@@ -25,6 +25,7 @@ import { oldestUnpaidDueAt } from "../core/context.js";
 import { notifyByPermission } from "../core/notify.js";
 import { hostname } from "node:os";
 import { withSpan } from "../observability/tracing.js";
+import { receivables } from "../core/receivables.js";
 import { m, render, asLocale } from "../core/messages.js";
 import { computeAccessState, daysOverdue, DAY } from "../core/subscription.js";
 import { nextInvoiceNumber } from "../core/tenantService.js";
@@ -121,6 +122,22 @@ export async function runAlerts(now = new Date()) {
         const drop = Math.round(((base - projected) / base) * 100);
         if (drop >= cfg.salesDropPct)
           sent += await notifyByPermission(t.id, "sales.view", { type: "ai.alert.sales_drop", severity: "warning", title: m("ai.alert.sales_drop.title", { drop }), body: m("ai.alert.sales_drop.body", { projected: Math.round(projected), base: Math.round(base) }), link: "/app/sales", dedupeKey: `sales-drop:${hist[3].month}` }, { roleCodes });
+      }
+    }
+    if (cfg.overdueReceivables !== false) {
+      const rec = await receivables(t.id, undefined, now);
+      const overdue = rec.items.filter((i) => i.status === "overdue");
+      if (overdue.length) {
+        // Resumo semanal (segunda-feira como início da semana) para não repetir todos os dias.
+        const monday = new Date(now.getTime() - ((now.getUTCDay() + 6) % 7) * DAY).toISOString().slice(0, 10);
+        sent += await notifyByPermission(t.id, "sales.view", {
+          type: "ai.alert.overdue_receivables",
+          severity: rec.aging.d90_plus > 0 || rec.aging.d61_90 > 0 ? "critical" : "warning",
+          title: m("ai.alert.overdue_receivables.title", { count: overdue.length }),
+          body: m("ai.alert.overdue_receivables.body", { amount: rec.overdue, oldest: overdue[0].daysOverdue, customer: overdue[0].customer ?? "—" }),
+          link: "/app/sales?tab=receivables",
+          dedupeKey: `overdue-receivables:${monday}`,
+        }, { roleCodes });
       }
     }
     sent += await escalateUnreadAlerts(t.id, cfg.escalateAfterHours ?? 24, now);

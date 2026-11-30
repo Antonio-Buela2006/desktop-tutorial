@@ -10,6 +10,7 @@ import {
   products,
   roles,
   salesOrders,
+  salePayments,
   stockMovements,
   tenants,
   users,
@@ -65,17 +66,36 @@ export async function seedDemoData(tenantId: string, tx: DbOrTx = db) {
       const qty = 1 + Math.floor(rand() * 4);
       const day = 1 + Math.floor(rand() * 27);
       const soldAt = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - m, Math.min(day, m === 0 ? Math.max(1, now.getUTCDate()) : 28)));
+      const ci = Math.floor(rand() * cust.length);
+      const total = p.unitPrice * qty;
+      // ~30% das vendas a prazo (30 dias); as restantes pagas no ato.
+      const credit = rand() < 0.3;
+      const due = new Date(soldAt.getTime() + 30 * 86_400_000);
       orders.push({
         tenantId,
         number: `V-${String(n++).padStart(5, "0")}`,
-        customerId: cust[Math.floor(rand() * cust.length)].id,
-        lines: [{ productId: p.id, name: p.name, quantity: qty, unitPrice: p.unitPrice, total: p.unitPrice * qty }],
-        total: p.unitPrice * qty,
+        customerId: cust[ci].id,
+        lines: [{ productId: p.id, name: p.name, quantity: qty, unitPrice: p.unitPrice, total }],
+        total,
         soldAt,
+        ...(credit ? { dueDate: due.toISOString().slice(0, 10), amountPaid: 0, paidAt: null } : { amountPaid: total, paidAt: soldAt }),
       });
     }
   }
-  await tx.insert(salesOrders).values(orders);
+  const inserted = await tx.insert(salesOrders).values(orders).returning();
+  // Recebimentos das vendas a prazo já vencidas: o 1.º cliente fictício paga sempre ~20 dias depois do
+  // vencimento (para a análise de risco ter um exemplo); os outros pagam a tempo; ~1/4 fica por pagar.
+  const pays: (typeof salePayments.$inferInsert)[] = [];
+  for (const o of inserted) {
+    if (!o.dueDate) continue;
+    const due = new Date(o.dueDate + "T00:00:00Z");
+    const late = o.customerId === cust[0].id ? 20 : 0;
+    const paidOn = new Date(due.getTime() + (late - 5) * 86_400_000);
+    if (paidOn > now || rand() < 0.25) continue;
+    pays.push({ tenantId, saleId: o.id, amount: o.total, paidOn: paidOn.toISOString().slice(0, 10), note: "Pagamento (demonstração)" });
+    await tx.update(salesOrders).set({ amountPaid: o.total, paidAt: paidOn }).where(eq(salesOrders.id, o.id));
+  }
+  if (pays.length) await tx.insert(salePayments).values(pays);
   const fin: (typeof financeTransactions.$inferInsert)[] = [];
   for (let m = 5; m >= 0; m--) {
     const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - m, 5)).toISOString().slice(0, 10);
@@ -90,6 +110,7 @@ export async function seedDemoData(tenantId: string, tx: DbOrTx = db) {
 /** Apaga dados de negócio da demonstração (conversão para conta real com dados limpos). */
 export async function purgeBusinessData(tenantId: string, tx: DbOrTx) {
   await tx.delete(stockMovements).where(eq(stockMovements.tenantId, tenantId));
+  await tx.delete(salePayments).where(eq(salePayments.tenantId, tenantId));
   await tx.delete(salesOrders).where(eq(salesOrders.tenantId, tenantId));
   await tx.delete(products).where(eq(products.tenantId, tenantId));
   await tx.delete(customers).where(eq(customers.tenantId, tenantId));

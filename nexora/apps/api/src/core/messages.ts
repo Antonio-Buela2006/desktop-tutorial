@@ -38,6 +38,8 @@ const M: Record<string, Record<Locale, string>> = {
   "ai.approval.title": { pt: "Ação da IA aguarda aprovação", en: "AI action awaits approval" },
   "ai.alert.low_stock.title": { pt: "{count} produto(s) com stock baixo", en: "{count} product(s) low on stock" },
   "ai.alert.out_of_stock.title": { pt: "{count} produto(s) com stock baixo (há ruturas)", en: "{count} product(s) low on stock (some out of stock)" },
+  "ai.alert.overdue_receivables.title": { pt: "{count} venda(s) a prazo vencida(s) por receber", en: "{count} overdue credit sale(s) to collect" },
+  "ai.alert.overdue_receivables.body": { pt: "Total vencido: {amount}. A mais antiga está vencida há {oldest} dias ({customer}).", en: "Total overdue: {amount}. The oldest is {oldest} days overdue ({customer})." },
   "ai.alert.escalated.title": { pt: "Alerta sem leitura há mais de {hours} h", en: "Alert unread for more than {hours} h" },
   "ai.alert.expense.title": { pt: "Despesa invulgarmente elevada", en: "Unusually high expense" },
   "ai.alert.expense.body": {
@@ -69,6 +71,16 @@ const M: Record<string, Record<Locale, string>> = {
   "ai.field.description": { pt: "Descrição", en: "Description" },
   "ai.field.data": { pt: "Dados", en: "Data" },
   "ai.field.impact": { pt: "Impacto", en: "Impact" },
+  // Risco de atraso de clientes (vendas a prazo)
+  "risk.method": { pt: "Histórico de pagamentos das vendas a prazo da própria empresa: taxa de pagamento a tempo, dias médios de atraso e dívida vencida atual.", en: "Payment history of the company's own credit sales: on-time payment rate, average days late and current overdue debt." },
+  "risk.limit.estimate": { pt: "Estimativa, não uma certeza; não considera fatores externos ao histórico registado na Nexora.", en: "An estimate, not a certainty; it does not consider factors outside the history recorded in Nexora." },
+  "risk.limit.history": { pt: "Clientes com menos de 2 vendas a prazo pagas ficam sem classificação.", en: "Customers with fewer than 2 paid credit sales are not rated." },
+  "risk.reason.old_debt": { pt: "Dívida vencida há {days} dias.", en: "Debt overdue for {days} days." },
+  "risk.reason.low_on_time": { pt: "Pagou a tempo só {pct}% das vendas a prazo.", en: "Paid only {pct}% of credit sales on time." },
+  "risk.reason.overdue_open": { pt: "Tem {count} venda(s) vencida(s) por pagar.", en: "Has {count} overdue unpaid sale(s)." },
+  "risk.reason.on_time": { pt: "Pagou a tempo {pct}% das vendas a prazo.", en: "Paid {pct}% of credit sales on time." },
+  "risk.reason.good": { pt: "Pagou a tempo {pct}% de {count} vendas a prazo.", en: "Paid {pct}% of {count} credit sales on time." },
+  "risk.reason.no_history": { pt: "Histórico de vendas a prazo insuficiente (menos de 2 pagas).", en: "Not enough credit sale history (fewer than 2 paid)." },
   // Subscrição
   "billing.renewal.title": { pt: "Fatura de renovação emitida", en: "Renewal invoice issued" },
   "billing.renewal.body": { pt: "Vence em {date}.", en: "Due on {date}." },
@@ -154,6 +166,7 @@ const M: Record<string, Record<Locale, string>> = {
   "audit.role.deleted": { pt: "Função eliminada", en: "Role deleted" },
   "audit.role.updated": { pt: "Função alterada", en: "Role updated" },
   "audit.sale.canceled": { pt: "Venda anulada", en: "Sale canceled" },
+  "audit.sale.payment_recorded": { pt: "Recebimento de venda a prazo registado", en: "Credit sale payment recorded" },
   "audit.sale.created": { pt: "Venda registada", en: "Sale recorded" },
   "audit.security.keys_rotated": { pt: "Chave de encriptação rodada", en: "Encryption key rotated" },
   "audit.security.suspicious_login": { pt: "Entrada após tentativas falhadas", en: "Sign-in after failed attempts" },

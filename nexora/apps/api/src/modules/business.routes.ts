@@ -7,7 +7,8 @@ import type { FastifyInstance } from "fastify";
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lte, or, sql as dsql, sum, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db, type DbOrTx } from "../db/client.js";
-import { customers, employees, financeTransactions, products, salesOrders, stockLevels, stockMovements, stockTransfers, type SaleLine } from "../db/schema.js";
+import { customers, employees, financeTransactions, products, salePayments, salesOrders, stockLevels, stockMovements, stockTransfers, type SaleLine } from "../db/schema.js";
+import { customerRisk, paymentStatus, receivables } from "../core/receivables.js";
 import { applyMove, centralQty, lockProduct, transfer } from "../core/inventory.js";
 import { randomUUID } from "node:crypto";
 import { inTransitByProduct } from "./transfers.routes.js";
@@ -362,7 +363,7 @@ export async function businessRoutes(app: FastifyInstance) {
     const items = await db.select({ o: salesOrders, customer: customers.name }).from(salesOrders).leftJoin(customers, eq(customers.id, salesOrders.customerId))
       .where(where).orderBy(...orderFor(q, { number: salesOrders.number, soldAt: salesOrders.soldAt, total: salesOrders.total, customer: customers.name }, [desc(salesOrders.soldAt)], salesOrders.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize);
     const [{ n }] = await db.select({ n: count() }).from(salesOrders).where(where);
-    return { items: items.map((i) => ({ ...i.o, customer: i.customer })), total: n };
+    return { items: items.map((i) => ({ ...i.o, customer: i.customer, payment: paymentStatus(i.o) })), total: n };
   });
 
   /** Venda integrada numa única transação: valida stock, dá baixa, regista movimentos e auditoria. */
@@ -374,9 +375,12 @@ export async function businessRoutes(app: FastifyInstance) {
         customerId: z.string().uuid().optional(),
         branchId: z.string().uuid().nullable().optional(),
         lines: z.array(z.object({ productId: z.string().uuid(), quantity: z.number().int().min(1).max(1e6) })).min(1).max(100),
+        /** Venda a prazo: dias até ao vencimento (omitido = pronto pagamento). */
+        dueDays: z.number().int().min(1).max(365).optional(),
       }),
       req.body,
     );
+    if (body.dueDays && !body.customerId) throw new AppError(400, "CREDIT_SALE_NEEDS_CUSTOMER", "Uma venda a prazo tem de ter cliente.");
     const branchId = await resolveBranchForWrite(ctx, body.branchId);
     return db.transaction(async (tx) => {
       if (body.customerId) {
@@ -398,8 +402,12 @@ export async function businessRoutes(app: FastifyInstance) {
         lines.push({ productId: p.id, name: p.name, quantity: l.quantity, unitPrice: p.unitPrice, total: Math.round(p.unitPrice * l.quantity * 100) / 100 });
       }
       const total = Math.round(lines.reduce((s, l) => s + l.total, 0) * 100) / 100;
-      const [o] = await tx.insert(salesOrders).values({ id: orderId, tenantId: ctx.tenant.id, number, customerId: body.customerId ?? null, branchId, lines, total, createdBy: ctx.membership.id }).returning();
-      await audit({ ...auditBase(ctx), action: "sale.created", entityType: "sale", entityId: o.id, summary: `Venda ${o.number} registada (${total}).` }, tx);
+      const now = new Date();
+      const terms = body.dueDays
+        ? { dueDate: new Date(now.getTime() + body.dueDays * 86_400_000).toISOString().slice(0, 10), amountPaid: 0, paidAt: null }
+        : { dueDate: null, amountPaid: total, paidAt: now };
+      const [o] = await tx.insert(salesOrders).values({ id: orderId, tenantId: ctx.tenant.id, number, customerId: body.customerId ?? null, branchId, lines, total, createdBy: ctx.membership.id, ...terms }).returning();
+      await audit({ ...auditBase(ctx), action: "sale.created", entityType: "sale", entityId: o.id, summary: `Venda ${o.number} registada (${total})${terms.dueDate ? `, a prazo até ${terms.dueDate}` : ""}.` }, tx);
       return o;
     });
   });
@@ -411,6 +419,8 @@ export async function businessRoutes(app: FastifyInstance) {
     return db.transaction(async (tx) => {
       const [o] = await tx.select().from(salesOrders).where(and(eq(salesOrders.id, id), eq(salesOrders.tenantId, ctx.tenant.id), eq(salesOrders.status, "confirmed"), branchCondition(ctx, salesOrders.branchId))).for("update");
       if (!o) throw notFound();
+      // Uma venda a prazo com recebimentos não pode ser simplesmente anulada (o dinheiro recebido ficaria por tratar).
+      if (o.dueDate && o.amountPaid > 0) throw new AppError(409, "SALE_HAS_PAYMENTS", "Esta venda a prazo já tem recebimentos registados e não pode ser anulada.");
       for (const l of o.lines) {
         const p = await lockProduct(tx, ctx.tenant.id, l.productId);
         // Repõe o stock na mesma localização da venda
@@ -420,6 +430,51 @@ export async function businessRoutes(app: FastifyInstance) {
       await audit({ ...auditBase(ctx), action: "sale.canceled", entityType: "sale", entityId: id, summary: `Venda ${o.number} anulada; stock reposto.` }, tx);
       return { ok: true };
     });
+  });
+
+  /* Vendas a prazo: recebimentos, contas a receber e risco de atraso por cliente */
+  app.post("/api/sales/orders/:id/payments", async (req) => {
+    const ctx = requireCtx(req);
+    authorize(ctx, "sales.create");
+    const { id } = parse(uuidParam, req.params);
+    const today = new Date().toISOString().slice(0, 10);
+    const body = parse(z.object({ amount: z.number().positive().max(1e12), paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).default(today), note: z.string().trim().max(200).default("") }), req.body);
+    if (body.paidOn > today) throw badRequest("A data do recebimento não pode ser futura.");
+    return db.transaction(async (tx) => {
+      const [o] = await tx.select().from(salesOrders).where(and(eq(salesOrders.id, id), eq(salesOrders.tenantId, ctx.tenant.id), eq(salesOrders.status, "confirmed"), isNull(salesOrders.deletedAt), branchCondition(ctx, salesOrders.branchId))).for("update");
+      if (!o) throw notFound();
+      if (!o.dueDate) throw new AppError(409, "NOT_A_CREDIT_SALE", "Esta venda foi paga no ato.");
+      const outstanding = Math.round((o.total - o.amountPaid) * 100) / 100;
+      if (outstanding <= 0) throw new AppError(409, "ALREADY_PAID", "Esta venda já está paga.");
+      if (body.amount > outstanding + 0.001) throw new AppError(400, "PAYMENT_EXCEEDS_OUTSTANDING", `O valor excede o que falta pagar (${outstanding}).`);
+      const paid = Math.round((o.amountPaid + body.amount) * 100) / 100;
+      const settled = paid >= o.total - 0.001;
+      await tx.insert(salePayments).values({ tenantId: ctx.tenant.id, saleId: o.id, amount: body.amount, paidOn: body.paidOn, note: body.note, createdBy: ctx.membership.id });
+      const [u] = await tx.update(salesOrders).set({ amountPaid: paid, paidAt: settled ? new Date(body.paidOn + "T12:00:00Z") : null }).where(eq(salesOrders.id, o.id)).returning();
+      await audit({ ...auditBase(ctx), action: "sale.payment_recorded", entityType: "sale", entityId: o.id, summary: `Recebimento de ${body.amount} na venda ${o.number}${settled ? " (paga)" : ""}.` }, tx);
+      return { ...u, payment: paymentStatus(u) };
+    });
+  });
+
+  app.get("/api/sales/orders/:id/payments", async (req) => {
+    const ctx = requireCtx(req);
+    authorize(ctx, "sales.view");
+    const { id } = parse(uuidParam, req.params);
+    const [o] = await db.select({ id: salesOrders.id }).from(salesOrders).where(and(eq(salesOrders.id, id), eq(salesOrders.tenantId, ctx.tenant.id), branchCondition(ctx, salesOrders.branchId)));
+    if (!o) throw notFound();
+    return db.select().from(salePayments).where(and(eq(salePayments.saleId, id), eq(salePayments.tenantId, ctx.tenant.id))).orderBy(asc(salePayments.paidOn));
+  });
+
+  app.get("/api/sales/receivables", async (req) => {
+    const ctx = requireCtx(req);
+    authorize(ctx, "sales.view");
+    return receivables(ctx.tenant.id, branchCondition(ctx, salesOrders.branchId));
+  });
+
+  app.get("/api/sales/customer-risk", async (req) => {
+    const ctx = requireCtx(req);
+    authorize(ctx, "sales.view");
+    return customerRisk(ctx.tenant.id, branchCondition(ctx, salesOrders.branchId), new Date(), asLocale(ctx.user.locale));
   });
 
   /* Finanças */

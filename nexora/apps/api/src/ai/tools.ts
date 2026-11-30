@@ -12,6 +12,7 @@ import { customers, financeTransactions, products, salesOrders, stockLevels } fr
 import { authorize, branchCondition, type Ctx } from "../core/context.js";
 import { adjustStock, createCustomer, createFinanceTx, customerBody, dashboardKpis, monthlySales } from "../modules/business.routes.js";
 import { companyProfile } from "./profile.js";
+import { customerRisk, receivables } from "../core/receivables.js";
 import { cashflowForecast, linearForecast, simulatePriceChange, stockCover } from "./predict.js";
 
 export type Sensitivity = "read" | "simple_write" | "sensitive";
@@ -139,6 +140,21 @@ export const TOOLS: AITool[] = [
     schema: z.object({}),
     jsonSchema: empty,
     run: (ctx) => companyProfile(ctx),
+  },
+  {
+    name: "customer_payment_risk",
+    description: "Contas a receber e risco de atraso por cliente (vendas a prazo): dívida vencida por antiguidade e clientes com histórico de pagar tarde, com justificação.",
+    module: "sales",
+    permission: "sales.view",
+    sensitivity: "read",
+    costKey: "forecast",
+    schema: z.object({}),
+    jsonSchema: empty,
+    run: async (ctx) => {
+      const scope = branchCondition(ctx, salesOrders.branchId);
+      const [rec, risk] = await Promise.all([receivables(ctx.tenant.id, scope), customerRisk(ctx.tenant.id, scope, new Date(), ctx.user.locale === "en" ? "en" : "pt")]);
+      return { receivables: { total: rec.total, overdue: rec.overdue, aging: rec.aging, openSales: rec.items.length }, ...risk };
+    },
   },
   {
     name: "forecast_stock",
