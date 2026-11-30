@@ -36,7 +36,7 @@ async function scan(page, label) {
     await page.click("button:has-text('Entrar')");
     await page.waitForURL(/\/app/);
     await page.evaluate((t) => { try { localStorage.setItem("nx-theme", t); } catch {} document.documentElement.classList.toggle("dark", t === "dark"); }, theme);
-    for (const p of ["/app", "/app/customers", "/app/products", "/app/products?tab=transfers", "/app/sales", "/app/sales?tab=receivables", "/app/finance", "/app/employees", "/app/users", "/app/roles", "/app/billing", "/app/settings", "/app/ai", "/app/audit", "/app/exports", "/app/trash", "/app/notifications", "/app/security"]) {
+    for (const p of ["/app", "/app/customers", "/app/products", "/app/products?tab=transfers", "/app/products?tab=counts", "/app/sales", "/app/sales?tab=receivables", "/app/finance", "/app/employees", "/app/users", "/app/roles", "/app/billing", "/app/settings", "/app/ai", "/app/audit", "/app/exports", "/app/trash", "/app/notifications", "/app/security"]) {
       await page.goto(B + p, { waitUntil: "networkidle" });
       await page.evaluate((t) => document.documentElement.classList.toggle("dark", t === "dark"), theme);
       await page.waitForTimeout(300);

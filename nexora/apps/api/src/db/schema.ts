@@ -733,6 +733,29 @@ export const salesOrders = pgTable(
   (t) => [index("sales_tenant_sold").on(t.tenantId, t.soldAt), index("sales_tenant_due").on(t.tenantId, t.dueDate)],
 );
 
+/** Linha de uma contagem de stock: `expected` é a quantidade no sistema ao criar a contagem. */
+export type StockCountLine = { productId: string; sku: string; name: string; expected: number; counted: number | null; unitCost: number };
+
+/** Inventário físico (contagem de stock) numa localização: aberto → aplicado (ou cancelado). */
+export const stockCounts = pgTable(
+  "stock_counts",
+  {
+    id: id(),
+    tenantId: uuid("tenant_id").notNull().references(() => tenants.id),
+    number: text("number").notNull(),
+    branchId: uuid("branch_id"), // null = armazém central
+    status: text("status").notNull().default("open"), // open | applied | canceled
+    lines: jsonb("lines").$type<StockCountLine[]>().notNull(),
+    note: text("note").notNull().default(""),
+    createdBy: uuid("created_by").notNull(),
+    countedBy: uuid("counted_by"),
+    appliedBy: uuid("applied_by"),
+    createdAt: createdAt(),
+    appliedAt: ts("applied_at"),
+  },
+  (t) => [uniqueIndex("stock_counts_tenant_number").on(t.tenantId, t.number), index("stock_counts_status").on(t.tenantId, t.status)],
+);
+
 /** Recebimentos de vendas a prazo (pagamentos parciais ou totais). */
 export const salePayments = pgTable(
   "sale_payments",

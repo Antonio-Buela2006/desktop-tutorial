@@ -53,6 +53,7 @@
 2. "Movements" shows the history of stock in and out.
 3. "Transfer orders" tab: "New order" requests a transfer; someone else approves and ships it; the destination confirms receipt, stating what arrived.
 4. If less arrives than was shipped, give the reason: the difference is recorded as a loss in transit.
+5. "Stock counts" tab: "New count" records a location's system quantities; enter what you counted (there is a PDF count sheet without system quantities); someone else reviews and applies the differences.
 
 **Good to know**
 

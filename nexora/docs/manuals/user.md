@@ -53,6 +53,7 @@
 2. "Movimentos" mostra o histórico de entradas e saídas.
 3. Separador "Guias de transferência": "Nova guia" pede uma transferência; outra pessoa aprova e expede; o destino confirma a receção, indicando o que chegou.
 4. Se chegar menos do que foi expedido, indique o motivo: a diferença fica registada como perda em trânsito.
+5. Separador "Inventários": "Nova contagem" regista as quantidades do sistema de uma localização; introduza o que contou (há uma folha de contagem em PDF sem as quantidades do sistema); outra pessoa revê e aplica as diferenças.
 
 **Bom saber**
 

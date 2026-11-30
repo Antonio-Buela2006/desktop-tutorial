@@ -85,6 +85,13 @@
       "when": 1796060928041,
       "tag": "0011_credit_sales",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1796063126571,
+      "tag": "0012_stock_counts",
+      "breakpoints": true
     }
   ]
 }

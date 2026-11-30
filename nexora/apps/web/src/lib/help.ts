@@ -39,13 +39,13 @@ export const HELP: Record<string, Bi> = {
     pt: {
       title: "Stock e inventário",
       intro: "Produtos, stock por localização (armazém central e unidades), ajustes e guias de transferência.",
-      steps: ["\"Novo produto\" para criar; o ícone de caixa ajusta o stock com motivo obrigatório.", "\"Movimentos\" mostra o histórico de entradas e saídas.", "Separador \"Guias de transferência\": \"Nova guia\" pede uma transferência; outra pessoa aprova e expede; o destino confirma a receção, indicando o que chegou.", "Se chegar menos do que foi expedido, indique o motivo: a diferença fica registada como perda em trânsito."],
+      steps: ["\"Novo produto\" para criar; o ícone de caixa ajusta o stock com motivo obrigatório.", "\"Movimentos\" mostra o histórico de entradas e saídas.", "Separador \"Guias de transferência\": \"Nova guia\" pede uma transferência; outra pessoa aprova e expede; o destino confirma a receção, indicando o que chegou.", "Se chegar menos do que foi expedido, indique o motivo: a diferença fica registada como perda em trânsito.", "Separador \"Inventários\": \"Nova contagem\" regista as quantidades do sistema de uma localização; introduza o que contou (há uma folha de contagem em PDF sem as quantidades do sistema); outra pessoa revê e aplica as diferenças."],
       tips: ["\"esgota em ~N dias\" é uma estimativa a partir das vendas dos últimos 90 dias.", "Produtos em guias por concluir não podem ser eliminados.", "Cada guia tem uma guia de transporte em PDF."],
     },
     en: {
       title: "Inventory",
       intro: "Products, stock per location (central warehouse and branches), adjustments and transfer orders.",
-      steps: ["\"New product\" to create; the box icon adjusts stock with a mandatory reason.", "\"Movements\" shows the history of stock in and out.", "\"Transfer orders\" tab: \"New order\" requests a transfer; someone else approves and ships it; the destination confirms receipt, stating what arrived.", "If less arrives than was shipped, give the reason: the difference is recorded as a loss in transit."],
+      steps: ["\"New product\" to create; the box icon adjusts stock with a mandatory reason.", "\"Movements\" shows the history of stock in and out.", "\"Transfer orders\" tab: \"New order\" requests a transfer; someone else approves and ships it; the destination confirms receipt, stating what arrived.", "If less arrives than was shipped, give the reason: the difference is recorded as a loss in transit.", "\"Stock counts\" tab: \"New count\" records a location's system quantities; enter what you counted (there is a PDF count sheet without system quantities); someone else reviews and applies the differences."],
       tips: ["\"runs out in ~N days\" is an estimate based on the last 90 days of sales.", "Products in unfinished transfer orders cannot be deleted.", "Each order has a delivery note PDF."],
     },
   },

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.27.0 — 2026-11-30
+- Inventário físico (contagens de stock), no novo separador "Inventários" da página de stock:
+  - a contagem regista, ao abrir, a quantidade do sistema de cada produto na localização (armazém central ou unidade); só pode haver uma contagem aberta por localização;
+  - folha de contagem em PDF "às cegas" (sem quantidades do sistema) e introdução das quantidades contadas, em várias vezes se for preciso;
+  - diferenças em unidades e em valor ao custo (ou ao preço, se não houver custo);
+  - quem contou não pode aplicar (segregação de funções); a aplicação ajusta o stock numa única operação com movimentos "Inventário IC-xxxxx" e auditoria com o detalhe por SKU;
+  - as vendas e os movimentos feitos durante a contagem não são contados a dobrar, e o stock nunca fica negativo.
+- 135 testes.
+
 ## 0.26.0 — 2026-11-30
 - Extrato de cliente: conta corrente das vendas a prazo (débito) e dos recebimentos (crédito) por ordem cronológica, com saldo acumulado, totais (vendas a prazo, recebido, em dívida, vencido, vendas pagas no ato) e risco de atraso; PDF em PT/EN para enviar ao cliente, com a exportação registada na auditoria. Exige permissões de clientes e de vendas e respeita as unidades de quem consulta.
 - Dashboard: indicador "A receber" com o valor vencido.

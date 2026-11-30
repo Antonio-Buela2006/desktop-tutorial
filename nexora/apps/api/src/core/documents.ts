@@ -22,6 +22,7 @@ const TX = {
     sale: "Venda a prazo", dueWord: "vence", cashSales: "Vendas pagas no ato", creditSales: "Vendas a prazo", receivedTotal: "Recebido", outstandingTotal: "Saldo em dívida", overdueTotal: "Vencido",
     risk: "Risco de atraso", riskLevels: { high: "alto", medium: "médio", low: "baixo", unknown: "sem histórico" } as Record<string, string>, noEntries: "Sem vendas a prazo.",
     statementNote: "Documento informativo de conta corrente. Não substitui faturas nem recibos fiscais (pendente de validação local).",
+    countSheet: "Folha de contagem", location: "Localização", countCols: ["SKU", "Produto", "Contado"], countedBy: "Contado por", countNote: "Contagem às cegas: as quantidades do sistema não são mostradas. Registe a quantidade encontrada em cada linha.",
   },
   en: {
     report: "Nexora report", exportedAt: "exported on", noRecords: "No records.", moreRows: (n: number) => `… ${n} more records available in the CSV/XLSX export.`,
@@ -38,6 +39,7 @@ const TX = {
     sale: "Credit sale", dueWord: "due", cashSales: "Sales paid at sale", creditSales: "Credit sales", receivedTotal: "Received", outstandingTotal: "Balance due", overdueTotal: "Overdue",
     risk: "Late-payment risk", riskLevels: { high: "high", medium: "medium", low: "low", unknown: "no history" } as Record<string, string>, noEntries: "No credit sales.",
     statementNote: "Informational account statement. It does not replace tax invoices or receipts (pending local validation).",
+    countSheet: "Stock count sheet", location: "Location", countCols: ["SKU", "Product", "Counted"], countedBy: "Counted by", countNote: "Blind count: system quantities are not shown. Write the quantity found on each line.",
   },
 } as const;
 export const docLocale = (l: unknown): Lc => (l === "en" ? "en" : "pt");
@@ -234,5 +236,28 @@ export function buildStatementPdf(
       if (doc.y > doc.page.height - 70) doc.addPage();
     }
     doc.moveDown(2).fontSize(8).fillColor("#777").text(x.statementNote, 40, doc.y, { width: 515 });
+  });
+}
+
+/** Folha de contagem às cegas (sem quantidades do sistema), para imprimir. */
+export function buildCountSheetPdf(c: { number: string; lines: { sku: string; name: string }[]; createdAt: Date }, info: { company: string; location: string }, lc: Lc = "pt"): Promise<Buffer> {
+  const x = TX[lc];
+  return pdfToBuffer((doc) => {
+    doc.fontSize(22).fillColor("#4338ca").text("Nexora").fillColor("#000");
+    doc.fontSize(9).fillColor("#555").text(info.company).fillColor("#000").moveDown();
+    doc.fontSize(16).text(`${x.countSheet} ${c.number}`);
+    doc.fontSize(10).text(`${x.location}: ${info.location} · ${c.createdAt.toISOString().slice(0, 10)}`).moveDown(0.5);
+    doc.fontSize(8).fillColor("#555").text(x.countNote).fillColor("#000").moveDown();
+    const y0 = doc.y;
+    doc.font("Helvetica-Bold").fontSize(9).text(x.countCols[0], 40, y0).text(x.countCols[1], 140, y0).text(x.countCols[2], 450, y0);
+    doc.font("Helvetica").moveDown(0.6);
+    for (const l of c.lines) {
+      const y = doc.y;
+      doc.text(l.sku, 40, y, { width: 95 }).text(l.name, 140, y, { width: 300 });
+      doc.moveTo(450, y + 10).lineTo(540, y + 10).strokeColor("#999").stroke();
+      doc.y = Math.max(doc.y, y + 12) + 6;
+      if (doc.y > doc.page.height - 80) doc.addPage();
+    }
+    doc.moveDown(2).fontSize(10).text(`${x.countedBy}: ____________________`, 40);
   });
 }

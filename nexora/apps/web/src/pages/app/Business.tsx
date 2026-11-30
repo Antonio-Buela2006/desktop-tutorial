@@ -204,7 +204,7 @@ export function Products() {
   const me = useMeCtx();
   const [params] = useSearchParams();
   const [low, setLow] = useState(params.get("lowStock") === "1");
-  const [tab, setTab] = useState(params.get("tab") === "transfers" ? "transfers" : "products");
+  const [tab, setTab] = useState(["transfers", "counts"].includes(params.get("tab") ?? "") ? (params.get("tab") as string) : "products");
   const list = useList("products", "/api/inventory/products", low ? { lowStock: "true" } : {});
   const { tr } = useI18n();
   // Previsão de rutura (vendas dos últimos 90 dias), por SKU
@@ -234,11 +234,11 @@ export function Products() {
         {can(me, "inventory.create") && <Button disabled={!w} onClick={() => setEdit({})}><Plus className="h-4 w-4" /> <T>Novo produto</T></Button>}
       </>} />
       <div className="mb-4 flex gap-1 border-b border-slate-200 dark:border-slate-800" role="tablist">
-        {[["products", "Produtos"], ["transfers", "Guias de transferência"]].map(([k, l]) => (
+        {[["products", "Produtos"], ["transfers", "Guias de transferência"], ["counts", "Inventários"]].map(([k, l]) => (
           <button key={k} role="tab" aria-selected={tab === k} onClick={() => setTab(k)} className={`border-b-2 px-3 py-2 text-sm ${tab === k ? "border-brand-600 font-medium text-brand-700 dark:text-brand-100" : "border-transparent muted"}`}><T>{l}</T></button>
         ))}
       </div>
-      {tab === "transfers" ? <TransferOrders /> : <DataTable sort={list.sort} onSort={list.onSort}
+      {tab === "counts" ? <StockCounts /> : tab === "transfers" ? <TransferOrders /> : <DataTable sort={list.sort} onSort={list.onSort}
         rows={list.data?.items} total={list.data?.total} page={list.page} pageSize={20} onPage={list.setPage} loading={list.isLoading} error={list.error} search={list.q} onSearch={list.setQ}
         {...(canBulk ? { selected: sel, onSelect: setSel } : {})}
         toolbar={<>
@@ -712,6 +712,129 @@ function BranchField({ value, onChange }: { value: string; onChange: (v: string)
         {branches.map((b) => <option key={b.id} value={b.id}>{b.name} ({b.code})</option>)}
       </Select>
     </Field>
+  );
+}
+
+/* ============================== Inventários (contagens de stock) ============================== */
+const COUNT_STATUS: Record<string, [string, "amber" | "green" | "gray"]> = { open: ["Aberta", "amber"], applied: ["Aplicada", "green"], canceled: ["Cancelada", "gray"] };
+
+function StockCounts() {
+  const me = useMeCtx();
+  const { tr } = useI18n();
+  const list = useList("stock-counts", "/api/inventory/counts");
+  const all = useApi<any[]>(["branches"], "/api/company/branches");
+  const [creating, setCreating] = useState(false);
+  const [open, setOpen] = useState<string | null>(null);
+  const { toast, toastEl } = useToast();
+  const w = me.subscription.caps.write;
+  const loc = (id: string | null) => (id ? all.data?.find((b) => b.id === id)?.name ?? "—" : tr("Armazém central"));
+  return (
+    <>
+      <DataTable rows={list.data?.items} total={list.data?.total} page={list.page} pageSize={20} onPage={list.setPage} loading={list.isLoading} error={list.error}
+        toolbar={can(me, "inventory.adjust") && <Button disabled={!w} onClick={() => setCreating(true)}><Plus className="h-4 w-4" /> <T>Nova contagem</T></Button>}
+        columns={[
+          { key: "number", header: "N.º", render: (r: any) => <span className="whitespace-nowrap font-mono text-xs">{r.number}</span> },
+          { key: "createdAt", header: "Data", render: (r: any) => fmtDate(r.createdAt) },
+          { key: "branch", header: "Localização", render: (r: any) => loc(r.branchId) },
+          { key: "progress", header: "Contados", render: (r: any) => `${r.summary.counted}/${r.summary.total}` },
+          { key: "diff", header: "Diferenças", render: (r: any) => r.summary.withDifference ? <span>{r.summary.withDifference} · <span className="text-rose-600 dark:text-rose-400">−{r.summary.shortageUnits}</span> / <span className="text-emerald-700 dark:text-emerald-400">+{r.summary.surplusUnits}</span></span> : "—" },
+          { key: "status", header: "Estado", render: (r: any) => <Badge tone={COUNT_STATUS[r.status][1]}>{COUNT_STATUS[r.status][0]}</Badge> },
+          { key: "a", header: "", className: "text-right", render: (r: any) => <Button size="sm" variant="secondary" onClick={() => setOpen(r.id)}>{r.status === "open" ? tr("Contar") : tr("Ver")}</Button> },
+        ]} />
+      {creating && <NewCountForm onClose={() => setCreating(false)} onCreated={(id) => { setCreating(false); setOpen(id); toast("Contagem aberta."); }} />}
+      {open && <CountModal id={open} onClose={() => setOpen(null)} onDone={(msg) => { setOpen(null); toast(msg); }} />}
+      {toastEl}
+    </>
+  );
+}
+
+function NewCountForm({ onClose, onCreated }: { onClose: () => void; onCreated: (id: string) => void }) {
+  const me = useMeCtx();
+  const all = useApi<any[]>(["branches"], "/api/company/branches");
+  const options = [...(me.membership.branchScope ? [] : [{ id: "", label: "Armazém central" }]), ...(all.data ?? []).filter((b) => b.isActive && (!me.membership.branchScope || me.membership.branchScope.includes(b.id))).map((b) => ({ id: b.id, label: `${b.name} (${b.code})` }))];
+  const [branchId, setBranchId] = useState(options[0]?.id ?? "");
+  const [note, setNote] = useState("");
+  const save = useAction((v: any) => post("/api/inventory/counts", v), [["stock-counts"]]);
+  return (
+    <Modal open onClose={onClose} title="Nova contagem de stock">
+      <form className="space-y-3" onSubmit={async (e) => { e.preventDefault(); const c = await save.mutateAsync({ branchId: branchId || null, note }); onCreated(c.id); }}>
+        {save.error && <ErrorText error={save.error} />}
+        <Field label="Localização"><Select value={branchId} onChange={(e) => setBranchId(e.target.value)}>{options.map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</Select></Field>
+        <Field label="Nota (opcional)"><Input value={note} maxLength={300} onChange={(e) => setNote(e.target.value)} placeholder="Fecho do mês, inventário anual…" /></Field>
+        <p className="text-xs muted"><T>A quantidade de cada produto no sistema fica registada agora. As vendas e movimentos feitos durante a contagem não são contados a dobrar.</T></p>
+        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button loading={save.isPending}>Abrir contagem</Button></div>
+      </form>
+    </Modal>
+  );
+}
+
+function CountModal({ id, onClose, onDone }: { id: string; onClose: () => void; onDone: (msg: string) => void }) {
+  const me = useMeCtx();
+  const { tr } = useI18n();
+  const { data, error } = useApi<any>(["stock-count", id], `/api/inventory/counts/${id}`);
+  const [vals, setVals] = useState<Record<string, string>>({});
+  const [showExpected, setShowExpected] = useState(false);
+  const save = useAction((lines: any) => put(`/api/inventory/counts/${id}/lines`, { lines }), [["stock-count", id], ["stock-counts"]]);
+  const apply = useAction(() => post(`/api/inventory/counts/${id}/apply`), [["stock-count", id], ["stock-counts"], ["products"], ["movements"], ["stock-forecast"]]);
+  const cancel = useAction(() => post(`/api/inventory/counts/${id}/cancel`), [["stock-counts"]]);
+  const w = me.subscription.caps.write;
+  if (error) return <Modal open onClose={onClose} title="Contagem"><ErrorText error={error} /></Modal>;
+  if (!data) return <Modal open onClose={onClose} title="Contagem"><Loading /></Modal>;
+  const isOpen = data.status === "open";
+  const editable = isOpen && can(me, "inventory.adjust") && w;
+  const value = (l: any) => (vals[l.productId] !== undefined ? vals[l.productId] : l.counted === null ? "" : String(l.counted));
+  const dirty = Object.keys(vals).length > 0;
+  const iCounted = data.countedBy === me.membership.id || (!data.countedBy && data.createdBy === me.membership.id);
+  const s = data.summary;
+  const saveAll = async () => {
+    const lines = Object.entries(vals).map(([productId, v]) => ({ productId, counted: v === "" ? null : Math.max(0, Math.floor(+v)) }));
+    if (lines.length) await save.mutateAsync(lines);
+    setVals({});
+  };
+  return (
+    <Modal open onClose={onClose} title={`${tr("Contagem")} ${data.number}`} wide>
+      <div className="space-y-3 text-sm">
+        {(save.error || apply.error || cancel.error) && <ErrorText error={save.error || apply.error || cancel.error} />}
+        <div className="flex flex-wrap items-center gap-3">
+          <Badge tone={COUNT_STATUS[data.status][1]}>{COUNT_STATUS[data.status][0]}</Badge>
+          <span className="muted">{tr("Contados")}: {s.counted}/{s.total} · {tr("Diferenças")}: {s.withDifference} · {tr("Valor líquido")}: <strong className={s.netValue < 0 ? "text-rose-600 dark:text-rose-400" : ""}>{fmtMoney(s.netValue, me.tenant.currency)}</strong></span>
+          <label className="ml-auto flex items-center gap-2 text-xs"><input type="checkbox" checked={showExpected} onChange={(e) => setShowExpected(e.target.checked)} /><T>Mostrar quantidades do sistema</T></label>
+          <a className="rounded-lg border border-slate-300 px-2 py-1 text-xs hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800" href={`/api/inventory/counts/${id}/sheet.pdf`}><T>Folha de contagem (PDF)</T></a>
+        </div>
+        <div className="max-h-96 overflow-auto">
+          <table className="w-full text-sm">
+            <thead><tr className="text-left text-xs uppercase muted"><th className="py-1 pr-3">SKU</th><th className="pr-3"><T>Produto</T></th>{showExpected && <th className="pr-3 text-right"><T>Sistema</T></th>}<th className="pr-3"><T>Contado</T></th>{showExpected && <th className="text-right"><T>Diferença</T></th>}</tr></thead>
+            <tbody>
+              {data.lines.map((l: any) => {
+                const v = value(l);
+                const diff = v === "" ? null : Math.floor(+v) - l.expected;
+                return (
+                  <tr key={l.productId} className="border-t border-slate-100 dark:border-slate-800">
+                    <td className="py-1 pr-3 font-mono text-xs">{l.sku}</td>
+                    <td className="pr-3">{l.name}</td>
+                    {showExpected && <td className="pr-3 text-right">{l.expected}</td>}
+                    <td className="pr-3">{editable ? <Input type="number" min={0} className="w-24" aria-label={`${tr("Contado")} ${l.sku}`} value={v} onChange={(e) => setVals({ ...vals, [l.productId]: e.target.value })} /> : v || "—"}</td>
+                    {showExpected && <td className={`text-right ${diff ? (diff < 0 ? "text-rose-600 dark:text-rose-400" : "text-emerald-700 dark:text-emerald-400") : ""}`}>{diff === null ? "—" : diff > 0 ? `+${diff}` : diff}</td>}
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {isOpen && (
+          <div className="flex flex-wrap justify-end gap-2">
+            {can(me, "inventory.adjust") && <Button variant="ghost" disabled={!w} loading={cancel.isPending} onClick={async () => { await cancel.mutateAsync(undefined); onDone(tr("Contagem cancelada.")); }}>{tr("Cancelar contagem")}</Button>}
+            {editable && <Button variant="secondary" disabled={!dirty} loading={save.isPending} onClick={saveAll}>{tr("Guardar contagem")}</Button>}
+            {can(me, "inventory.adjust") && (
+              <span title={iCounted ? tr("Quem contou não pode aplicar a própria contagem (segregação de funções).") : undefined}>
+                <Button disabled={!w || iCounted || dirty || !s.counted} loading={apply.isPending} onClick={async () => { await apply.mutateAsync(undefined); onDone(tr("Diferenças aplicadas ao stock.")); }}>{tr("Aplicar diferenças")}</Button>
+              </span>
+            )}
+          </div>
+        )}
+        {isOpen && iCounted && <p className="text-right text-xs muted"><T>Quem contou não pode aplicar a própria contagem: outra pessoa com permissão de ajustar stock revê e aplica as diferenças.</T></p>}
+      </div>
+    </Modal>
   );
 }
 
