@@ -237,13 +237,14 @@
 
 ## Segurança da conta
 
-`/app/security` — Palavra-passe, autenticação de dois fatores e sessões ativas.
+`/app/security` — Palavra-passe, autenticação de dois fatores, sessões ativas e formatos de data e número.
 
 **Como fazer**
 
 1. Ative o 2FA com uma aplicação autenticadora (Google ou Microsoft Authenticator) e guarde os códigos de recuperação.
 2. Termine sessões em dispositivos que não reconhece.
 3. Altere a palavra-passe: as outras sessões são terminadas.
+4. Em «Formatos de data e número» escolha a ordem da data, os separadores dos números e a hora em 24 ou 12 horas; a pré-visualização mostra o resultado antes de guardar. «Conforme o idioma» usa o formato habitual do idioma escolhido.
 
 **Bom saber**
 

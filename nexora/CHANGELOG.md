@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.28.0 — 2026-11-30
+- Formatos de data, número e hora por utilizador (spec §11), em "Segurança da conta":
+  - ordem da data (30/11/2026, 2026-11-30 ou 11/30/2026), separadores dos números (1 234,56 · 1.234,56 · 1,234.56) e hora em 24 ou 12 horas, com pré-visualização; cada campo pode ficar "Conforme o idioma";
+  - os valores monetários usam a moeda da empresa (antes estava fixa em kwanzas) e o símbolo muda de posição conforme o estilo;
+  - formatação própria e determinística, sem depender do navegador; datas sem hora (vencimentos, recebimentos) já não mudam de dia por causa do fuso horário;
+  - os eixos dos gráficos seguem o mesmo estilo.
+- 137 testes de API + 6 de formatação (`pnpm --filter @nexora/web test`, incluídos em `pnpm test`).
+
 ## 0.27.0 — 2026-11-30
 - Inventário físico (contagens de stock), no novo separador "Inventários" da página de stock:
   - a contagem regista, ao abrir, a quantidade do sistema de cada produto na localização (armazém central ou unidade); só pode haver uma contagem aberta por localização;

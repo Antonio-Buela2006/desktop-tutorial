@@ -237,13 +237,14 @@
 
 ## Account security
 
-`/app/security` — Password, two-factor authentication and active sessions.
+`/app/security` — Password, two-factor authentication, active sessions and date and number formats.
 
 **How to**
 
 1. Turn on 2FA with an authenticator app (Google or Microsoft Authenticator) and keep the recovery codes.
 2. End sessions on devices you do not recognise.
 3. Change your password: other sessions are ended.
+4. Under “Date and number formats” choose the date order, the number separators and a 24- or 12-hour clock; the preview shows the result before you save. “Follow the language” uses the usual format of the chosen language.
 
 **Good to know**
 

@@ -148,12 +148,16 @@ export const tenants = pgTable("tenants", {
   createdAt: createdAt(),
 });
 
+/** Preferências de formatação do utilizador (§11). Campos ausentes seguem o idioma. */
+export type UserFormats = { dateOrder?: "dmy" | "ymd" | "mdy"; numberStyle?: "space_comma" | "dot_comma" | "comma_dot"; clock?: "24h" | "12h" };
+
 export const users = pgTable("users", {
   id: id(),
   email: text("email").notNull().unique(),
   name: text("name").notNull(),
   passwordHash: text("password_hash").notNull(),
   locale: text("locale").notNull().default("pt"),
+  formats: jsonb("formats").$type<UserFormats>().notNull().default({}),
   totpSecret: text("totp_secret"),
   totpEnabled: boolean("totp_enabled").notNull().default(false),
   recoveryCodes: text("recovery_codes").array().notNull().default([]),

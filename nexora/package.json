@@ -10,7 +10,7 @@
     "dev:web": "pnpm --filter @nexora/web dev",
     "build": "pnpm -r build",
     "typecheck": "pnpm -r typecheck",
-    "test": "pnpm --filter @nexora/api test",
+    "test": "pnpm --filter @nexora/api test && pnpm --filter @nexora/web test",
     "db:migrate": "pnpm --filter @nexora/api db:migrate",
     "db:seed": "pnpm --filter @nexora/api db:seed",
     "db:reset": "pnpm --filter @nexora/api db:reset",

@@ -5,7 +5,7 @@ import { generateSecret, generateURI, verify as verifyTotp } from "otplib";
 import QRCode from "qrcode";
 import { randomBytes } from "node:crypto";
 import { db } from "../db/client.js";
-import { invitations, memberships, membershipRoles, passwordResets, roles, sessions, tenants, users } from "../db/schema.js";
+import { invitations, memberships, membershipRoles, passwordResets, roles, sessions, tenants, users, type UserFormats } from "../db/schema.js";
 import { audit } from "../core/audit.js";
 import { decrypt, encrypt, hashPassword, passwordProblems, randomToken, sha256, verifyPassword } from "../core/crypto.js";
 import { AppError, badRequest, notFound, unauthorized } from "../core/errors.js";
@@ -180,7 +180,7 @@ export async function authRoutes(app: FastifyInstance) {
     const companies = await db.select({ tenantId: tenants.id, name: tenants.name }).from(memberships).innerJoin(tenants, eq(tenants.id, memberships.tenantId))
       .where(and(eq(memberships.userId, ctx.user.id), eq(memberships.status, "active")));
     return {
-      user: { id: ctx.user.id, name: ctx.user.name, email: ctx.user.email, locale: ctx.user.locale, totpEnabled: ctx.user.totpEnabled },
+      user: { id: ctx.user.id, name: ctx.user.name, email: ctx.user.email, locale: ctx.user.locale, formats: ctx.user.formats ?? {}, totpEnabled: ctx.user.totpEnabled },
       tenant: { id: ctx.tenant.id, name: ctx.tenant.name, isDemo: ctx.tenant.isDemo, currency: ctx.tenant.currency, settings: ctx.tenant.settings },
       membership: { id: ctx.membership.id, level: ctx.membership.level, branchScope: ctx.branchScope },
       permissions: [...ctx.permissions].sort(),
@@ -199,10 +199,24 @@ export async function authRoutes(app: FastifyInstance) {
     };
   });
 
+  const formatsBody = z.object({
+    dateOrder: z.enum(["dmy", "ymd", "mdy"]).nullable().optional(),
+    numberStyle: z.enum(["space_comma", "dot_comma", "comma_dot"]).nullable().optional(),
+    clock: z.enum(["24h", "12h"]).nullable().optional(),
+  }).strict();
+
   app.patch("/api/auth/me", async (req) => {
     const ctx = requireCtx(req);
-    const body = parse(z.object({ name: z.string().trim().min(2).max(120).optional(), locale: z.enum(["pt", "en"]).optional() }), req.body);
-    await db.update(users).set(body).where(eq(users.id, ctx.user.id));
+    const body = parse(z.object({ name: z.string().trim().min(2).max(120).optional(), locale: z.enum(["pt", "en"]).optional(), formats: formatsBody.optional() }), req.body);
+    const { formats, ...rest } = body;
+    const set: Partial<typeof users.$inferInsert> = { ...rest };
+    // null num campo repõe o valor do idioma; campos omitidos mantêm-se.
+    if (formats) {
+      const merged: Record<string, string> = { ...(ctx.user.formats ?? {}) };
+      for (const [k, v] of Object.entries(formats)) { if (v === null) delete merged[k]; else if (v !== undefined) merged[k] = v; }
+      set.formats = merged as UserFormats;
+    }
+    if (Object.keys(set).length) await db.update(users).set(set).where(eq(users.id, ctx.user.id));
     return { ok: true };
   });
 

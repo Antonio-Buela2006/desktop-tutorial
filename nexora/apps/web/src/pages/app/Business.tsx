@@ -6,7 +6,8 @@ import { Plus, Trash2, Pencil, PackagePlus, Ban, Check, X, Paperclip, ArrowLeftR
 import { DocumentsModal } from "../../components/Documents";
 import { ImportModal } from "../../components/Import";
 import { BulkDeleteModal } from "../../components/Bulk";
-import { del, fmtDate, fmtDateTime, fmtMoney, fmtNum, post, put, useAction, useApi, type Me } from "../../lib/api";
+import { currentFormatPrefs, del, fmtDate, fmtDateTime, fmtMoney, fmtNum, post, put, useAction, useApi, type Me } from "../../lib/api";
+import { formatCompact } from "../../lib/format";
 import { Alert, Badge, Button, Card, DataTable, ErrorState, ErrorText, Field, Input, Loading, Modal, PageHeader, Select, Stat, useConfirm, useToast, useUnsavedGuard } from "../../components/ui";
 import { can } from "../../layouts/AppLayout";
 
@@ -77,7 +78,7 @@ export function Dashboard() {
                 <BarChart data={data.salesByMonth}>
                   <CartesianGrid strokeDasharray="3 3" stroke="#94a3b833" vertical={false} />
                   <XAxis dataKey="month" tick={{ fontSize: 12 }} />
-                  <YAxis tick={{ fontSize: 12 }} tickFormatter={(v) => new Intl.NumberFormat("pt-PT", { notation: "compact" }).format(v)} />
+                  <YAxis tick={{ fontSize: 12 }} tickFormatter={(v) => formatCompact(v, currentFormatPrefs().numberStyle, lang)} />
                   <Tooltip formatter={(v: any) => fmtMoney(v, cur)} />
                   <Bar dataKey="total" fill="#6366f1" radius={[6, 6, 0, 0]} />
                 </BarChart>

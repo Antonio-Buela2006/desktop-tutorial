@@ -8,6 +8,52 @@ import { api, del, fmtDateTime, post, put, useAction, useApi } from "../../lib/a
 import { Alert, Badge, Button, Card, DataTable, ErrorState, ErrorText, Field, Input, Loading, PageHeader, Select, useToast } from "../../components/ui";
 import { can } from "../../layouts/AppLayout";
 import { useList, useMeCtx } from "./Business";
+import { formatDateTime, formatMoney, formatNumber, resolvePrefs, type UserFormats } from "../../lib/format";
+
+/** Preferências de formatação de datas, números e hora (§11), com pré-visualização. */
+function FormatsCard({ me, onSaved }: { me: any; onSaved: () => void }) {
+  const { lang, tr } = useI18n();
+  const saved: UserFormats = me.user.formats ?? {};
+  const [f, setF] = useState<Record<string, string>>({ dateOrder: saved.dateOrder ?? "", numberStyle: saved.numberStyle ?? "", clock: saved.clock ?? "" });
+  const save = useAction((v: any) => api("/api/auth/me", { method: "PATCH", body: v }), [["me"]]);
+  const draft = resolvePrefs(lang, Object.fromEntries(Object.entries(f).filter(([, v]) => v)) as UserFormats, me.tenant.currency);
+  const sample = new Date(2026, 10, 30, 14, 5);
+  const byLang = tr("Conforme o idioma");
+  const set = (k: string) => (e: any) => setF({ ...f, [k]: e.target.value });
+  return (
+    <Card title="Formatos de data e número">
+      <div className="grid gap-3 sm:grid-cols-3">
+        <Field label="Data">
+          <Select value={f.dateOrder} onChange={set("dateOrder")}>
+            <option value="">{byLang}</option>
+            <option value="dmy">30/11/2026</option>
+            <option value="ymd">2026-11-30</option>
+            <option value="mdy">11/30/2026</option>
+          </Select>
+        </Field>
+        <Field label="Números">
+          <Select value={f.numberStyle} onChange={set("numberStyle")}>
+            <option value="">{byLang}</option>
+            <option value="space_comma">1 234 567,89</option>
+            <option value="dot_comma">1.234.567,89</option>
+            <option value="comma_dot">1,234,567.89</option>
+          </Select>
+        </Field>
+        <Field label="Hora">
+          <Select value={f.clock} onChange={set("clock")}>
+            <option value="">{byLang}</option>
+            <option value="24h">14:05 (24h)</option>
+            <option value="12h">2:05 PM (12h)</option>
+          </Select>
+        </Field>
+      </div>
+      <p className="mt-3 text-sm" aria-live="polite"><span className="muted"><T>Pré-visualização:</T></span> <span data-testid="format-preview">{formatDateTime(sample, draft)} · {formatNumber(1234567.891, draft.numberStyle)} · {formatMoney(250000, draft, draft.currency)}</span></p>
+      <p className="mt-1 text-xs muted"><T>A moeda é a da empresa. Os documentos PDF seguem o idioma.</T></p>
+      {save.error && <ErrorText error={save.error} />}
+      <div className="mt-3"><Button variant="secondary" loading={save.isPending} onClick={async () => { await save.mutateAsync({ formats: { dateOrder: f.dateOrder || null, numberStyle: f.numberStyle || null, clock: f.clock || null } }); onSaved(); }}><T>Guardar formatos</T></Button></div>
+    </Card>
+  );
+}
 
 /* ============================== Auditoria ============================== */
 export function Audit() {
@@ -196,6 +242,7 @@ export function Security() {
             <Card title="Perfil">
               <div className="flex gap-2"><Input value={name} onChange={(e) => setName(e.target.value)} aria-label="Nome" /><Button variant="secondary" onClick={async () => { await profile.mutateAsync({ name }); toast("Perfil atualizado."); }}><T>Guardar</T></Button></div>
             </Card>
+            <FormatsCard me={me} onSaved={() => toast("Formatos atualizados.")} />
             <Card title="Alterar palavra-passe">
               <form className="space-y-2" onSubmit={async (e) => { e.preventDefault(); await changePw.mutateAsync(pw); setPw({ current: "", next: "" }); toast("Palavra-passe alterada; outras sessões terminadas."); }}>
                 {changePw.error && <ErrorText error={changePw.error} />}

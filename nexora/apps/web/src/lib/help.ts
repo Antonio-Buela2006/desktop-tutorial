@@ -220,14 +220,14 @@ export const HELP: Record<string, Bi> = {
   "/app/security": {
     pt: {
       title: "Segurança da conta",
-      intro: "Palavra-passe, autenticação de dois fatores e sessões ativas.",
-      steps: ["Ative o 2FA com uma aplicação autenticadora (Google ou Microsoft Authenticator) e guarde os códigos de recuperação.", "Termine sessões em dispositivos que não reconhece.", "Altere a palavra-passe: as outras sessões são terminadas."],
+      intro: "Palavra-passe, autenticação de dois fatores, sessões ativas e formatos de data e número.",
+      steps: ["Ative o 2FA com uma aplicação autenticadora (Google ou Microsoft Authenticator) e guarde os códigos de recuperação.", "Termine sessões em dispositivos que não reconhece.", "Altere a palavra-passe: as outras sessões são terminadas.", "Em «Formatos de data e número» escolha a ordem da data, os separadores dos números e a hora em 24 ou 12 horas; a pré-visualização mostra o resultado antes de guardar. «Conforme o idioma» usa o formato habitual do idioma escolhido."],
       tips: ["É avisado (na aplicação e por e-mail) quando há acesso a partir de um novo dispositivo, quando alguém entra depois de várias tentativas falhadas e quando a conta é bloqueada por tentativas erradas."],
     },
     en: {
       title: "Account security",
-      intro: "Password, two-factor authentication and active sessions.",
-      steps: ["Turn on 2FA with an authenticator app (Google or Microsoft Authenticator) and keep the recovery codes.", "End sessions on devices you do not recognise.", "Change your password: other sessions are ended."],
+      intro: "Password, two-factor authentication, active sessions and date and number formats.",
+      steps: ["Turn on 2FA with an authenticator app (Google or Microsoft Authenticator) and keep the recovery codes.", "End sessions on devices you do not recognise.", "Change your password: other sessions are ended.", "Under “Date and number formats” choose the date order, the number separators and a 24- or 12-hour clock; the preview shows the result before you save. “Follow the language” uses the usual format of the chosen language."],
       tips: ["You are notified (in the app and by email) of a sign-in from a new device, a sign-in after several failed attempts, and when the account is locked after wrong attempts."],
     },
   },

@@ -1,3 +1,4 @@
+import { formatDate, formatDateTime, formatMoney, formatNumber, resolvePrefs, type FormatPrefs, type UserFormats } from "./format";
 import { useQuery, useMutation, useQueryClient, type QueryKey } from "@tanstack/react-query";
 
 export class ApiError extends Error {
@@ -46,7 +47,7 @@ export function useAction<V = any, R = any>(fn: (v: V) => Promise<R>, invalidate
 }
 
 export type Me = {
-  user: { id: string; name: string; email: string; locale: string; totpEnabled: boolean };
+  user: { id: string; name: string; email: string; locale: string; formats?: UserFormats; totpEnabled: boolean };
   tenant: { id: string; name: string; isDemo: boolean; currency: string; settings: any };
   membership: { id: string; level: "primary_admin" | "secondary_admin" | "member"; branchScope: string[] | null };
   permissions: string[];
@@ -72,9 +73,15 @@ export function useMe() {
   });
 }
 
-export const fmtMoney = (n: number | null | undefined, currency = "AOA") =>
-  n === null || n === undefined ? "—" : new Intl.NumberFormat("pt-AO", { style: "currency", currency, maximumFractionDigits: 0 }).format(n);
-export const fmtNum = (n: number | null | undefined) => (n === null || n === undefined ? "—" : new Intl.NumberFormat("pt-PT").format(n));
-export const fmtDate = (d: string | Date | null | undefined) => (d ? new Date(d).toLocaleDateString("pt-PT") : "—");
-export const fmtDateTime = (d: string | Date | null | undefined) => (d ? new Date(d).toLocaleString("pt-PT", { dateStyle: "short", timeStyle: "short" }) : "—");
+/** Preferências ativas de formatação; definidas pela sessão (`applyFormatPrefs`) e usadas pelas funções `fmt*`. */
+let prefs: FormatPrefs = resolvePrefs("pt", null);
+export const applyFormatPrefs = (p: FormatPrefs) => { prefs = p; };
+export const currentFormatPrefs = () => prefs;
+
+/** Valor monetário; sem moeda explícita usa a moeda da empresa. */
+export const fmtMoney = (n: number | null | undefined, currency?: string) =>
+  n === null || n === undefined ? "—" : formatMoney(n, prefs, currency || prefs.currency);
+export const fmtNum = (n: number | null | undefined) => (n === null || n === undefined ? "—" : formatNumber(n, prefs.numberStyle, 3));
+export const fmtDate = (d: string | Date | null | undefined) => (d ? formatDate(d, prefs.dateOrder) : "—");
+export const fmtDateTime = (d: string | Date | null | undefined) => (d ? formatDateTime(d, prefs) : "—");
 export const newIdempotencyKey = () => (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(36).slice(2));

@@ -515,4 +515,12 @@ export const EN: Record<string, string> = {
   "Diferenças aplicadas ao stock.": "Differences applied to stock.",
   "Aplicar diferenças": "Apply differences",
   "Quem contou não pode aplicar a própria contagem: outra pessoa com permissão de ajustar stock revê e aplica as diferenças.": "Whoever counted cannot apply their own count: someone else with permission to adjust stock reviews and applies the differences.",
+  "Formatos de data e número": "Date and number formats",
+  "Conforme o idioma": "Follow the language",
+  "Números": "Numbers",
+  "Hora": "Time",
+  "Pré-visualização:": "Preview:",
+  "A moeda é a da empresa. Os documentos PDF seguem o idioma.": "The currency is the company's. PDF documents follow the language.",
+  "Guardar formatos": "Save formats",
+  "Formatos atualizados.": "Formats updated.",
 };

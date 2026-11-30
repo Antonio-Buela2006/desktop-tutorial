@@ -7,7 +7,8 @@ import {
   Sun, Trash2, UserCog, Users, Wallet, Contact, X, HelpCircle,
 } from "lucide-react";
 import { helpFor } from "../lib/help";
-import { api, post, useApi, useMe, type Me } from "../lib/api";
+import { api, applyFormatPrefs, fmtDate, post, useApi, useMe, type Me } from "../lib/api";
+import { resolvePrefs } from "../lib/format";
 import { useI18n } from "../lib/i18n";
 import { Alert, Loading, Modal, cx } from "../components/ui";
 import { Logo } from "./PublicLayout";
@@ -32,7 +33,7 @@ export const can = (me: Me | null | undefined, perm: string) => !!me?.permission
 function SubscriptionBanner({ me }: { me: Me }) {
   const { lang } = useI18n();
   const s = me.subscription;
-  const d = (x: string | null) => (x ? new Date(x).toLocaleDateString(lang === "en" ? "en-GB" : "pt-PT") : "—");
+  const d = (x: string | null) => fmtDate(x);
   if (lang === "en") {
     const en: Record<string, [string, "warning" | "error" | "info"]> = {
       trial: [`Free trial with sample data until ${d(s.trialEndsAt)}.`, "info"],
@@ -49,13 +50,13 @@ function SubscriptionBanner({ me }: { me: Me }) {
     return <div className="mb-4"><Alert tone={m[1]}>{m[0]} {can(me, "billing.view") && <Link to="/app/billing" className="font-semibold underline">{s.state === "trial" ? "Convert to a paid plan" : "View subscription"}</Link>}</Alert></div>;
   }
   const msg: Record<string, [string, "warning" | "error" | "info"]> = {
-    trial: [`Demonstração gratuita com dados fictícios até ${s.trialEndsAt ? new Date(s.trialEndsAt).toLocaleDateString("pt-PT") : "—"}.`, "info"],
+    trial: [`Demonstração gratuita com dados fictícios até ${d(s.trialEndsAt)}.`, "info"],
     trial_expired: ["A demonstração terminou. Converta para um plano pago para continuar.", "error"],
     pending_payment: ["A subscrição aguarda confirmação do pagamento. A ativação é automática após o pagamento.", "warning"],
     grace: ["Pagamento em atraso: o acesso mantém-se normal até ao 3.º dia.", "warning"],
     read_only: ["Pagamento em atraso: modo somente leitura (consulta e exportação). Regularize para voltar a editar.", "error"],
     suspended: ["Subscrição suspensa por falta de pagamento. Os seus dados estão preservados.", "error"],
-    cancel_scheduled: [`Subscrição cancelada: acesso até ${s.currentPeriodEnd ? new Date(s.currentPeriodEnd).toLocaleDateString("pt-PT") : "—"}.`, "warning"],
+    cancel_scheduled: [`Subscrição cancelada: acesso até ${d(s.currentPeriodEnd)}.`, "warning"],
     canceled: ["Subscrição terminada. Pode exportar os seus dados durante o período de retenção.", "error"],
   };
   const m = msg[s.state];
@@ -129,6 +130,9 @@ export function AppLayout() {
   if (!me) return <Navigate to={`/login?next=${encodeURIComponent(loc.pathname)}`} replace />;
   if (me.mfaPending) return <Navigate to="/login/2fa" replace />;
   if (me.mfaEnrollmentRequired && loc.pathname !== "/app/security") return <Navigate to="/app/security?enroll=1" replace />;
+  // Formatação de datas/números/moeda: preferências do utilizador, idioma e moeda da empresa (§11).
+  // Aplicado durante o render para que toda a árvore abaixo use os mesmos valores.
+  applyFormatPrefs(resolvePrefs(lang, me.user.formats, me.tenant.currency));
 
   const groups: { title: string; items: NavItem[] }[] = [
     { title: "", items: [{ to: "/app", label: t("dashboard"), icon: <LayoutDashboard className="h-4 w-4" />, perm: "dashboard.view" }, { to: "/app/ai", label: t("ai"), icon: <Bot className="h-4 w-4" />, perm: "ai.use" }] },

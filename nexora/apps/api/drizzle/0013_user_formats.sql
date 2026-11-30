@@ -1,0 +1,1 @@
+ALTER TABLE "users" ADD COLUMN "formats" jsonb DEFAULT '{}'::jsonb NOT NULL;
