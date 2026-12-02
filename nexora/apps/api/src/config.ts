@@ -35,4 +35,6 @@ export const config = {
   /** RLS do PostgreSQL: "auto" (ativa se for possível criar o papel), "required" (falha se não for) ou "off". */
   dbRls: (process.env.DB_RLS ?? "auto") as "auto" | "required" | "off",
   dbPoolMax: Number(process.env.DB_POOL_MAX ?? 20),
+  /** Pedidos por minuto e por IP (limite global da API). */
+  rateLimitMax: Number(process.env.RATE_LIMIT_MAX ?? (isTest ? 10_000 : 300)),
 };

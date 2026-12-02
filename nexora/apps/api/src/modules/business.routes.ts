@@ -8,7 +8,7 @@ import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lte, or, sql as
 import { z } from "zod";
 import { db, type DbOrTx } from "../db/client.js";
 import { customers, employees, financeTransactions, products, salePayments, salesOrders, stockLevels, stockMovements, stockTransfers, type SaleLine } from "../db/schema.js";
-import { buildStatement, customerRisk, paymentStatus, receivables } from "../core/receivables.js";
+import { buildStatement, customerRisk, paymentStatus, receivables, receivablesTotals } from "../core/receivables.js";
 import { buildStatementPdf, docLocale } from "../core/documents.js";
 import { applyMove, centralQty, lockProduct, transfer } from "../core/inventory.js";
 import { randomUUID } from "node:crypto";
@@ -85,7 +85,7 @@ export async function dashboardKpis(ctx: Ctx, branchId?: string) {
       .where(and(eq(salesOrders.tenantId, ctx.tenant.id), eq(salesOrders.status, "confirmed"), isNull(salesOrders.deletedAt), gte(salesOrders.soldAt, monthStart), salesBranch));
     const [prev] = await db.select({ total: sum(salesOrders.total) }).from(salesOrders)
       .where(and(eq(salesOrders.tenantId, ctx.tenant.id), eq(salesOrders.status, "confirmed"), isNull(salesOrders.deletedAt), gte(salesOrders.soldAt, prevStart), lte(salesOrders.soldAt, monthStart), salesBranch));
-    const rec = await receivables(ctx.tenant.id, salesBranch);
+    const rec = await receivablesTotals(ctx.tenant.id, salesBranch);
     out.sales = { month: Number(cur.total ?? 0), orders: cur.n, previousMonth: Number(prev.total ?? 0), receivablesOpen: rec.total, receivablesOverdue: rec.overdue };
     out.salesByMonth = await monthlySales(ctx.tenant.id, 6, salesBranch);
   }
@@ -443,7 +443,7 @@ export async function businessRoutes(app: FastifyInstance) {
     const ids = sales.map((s) => s.id);
     const pays = ids.length ? await db.select().from(salePayments).where(and(eq(salePayments.tenantId, ctx.tenant.id), inArray(salePayments.saleId, ids))) : [];
     const st = buildStatement(sales, pays);
-    const risk = (await customerRisk(ctx.tenant.id, scope, new Date(), asLocale(ctx.user.locale))).customers.find((x) => x.customerId === customerId) ?? null;
+    const risk = (await customerRisk(ctx.tenant.id, scope, new Date(), asLocale(ctx.user.locale), customerId)).customers.find((x) => x.customerId === customerId) ?? null;
     return { customer: { id: c.id, name: c.name, taxId: c.taxId, email: c.email, phone: c.phone }, ...st, risk };
   }
 

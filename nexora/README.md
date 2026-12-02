@@ -66,7 +66,8 @@ Repor a base local: `pnpm db:reset` (proibido em produção).
 
 ```bash
 pnpm typecheck   # TypeScript strict (api + web)
-pnpm test        # 137 testes de API (unitários + integração em PostgreSQL real, base nexora_test) + 6 de formatação da interface
+pnpm test        # 138 testes de API (unitários + integração em PostgreSQL real, base nexora_test) + 6 de formatação da interface
+pnpm --filter @nexora/api perf   # teste de desempenho e carga (base nexora_perf, recriada)
 pnpm build       # build da API e da web
 node tests/e2e/smoke.cjs   # E2E no navegador (com `pnpm dev` + seed; requer `npm i -g playwright && npx playwright install chromium`)
 node tests/e2e/i18n.cjs    # interface em inglês
@@ -94,6 +95,7 @@ Por omissão a IA usa um fornecedor local determinístico (sem custos). Para usa
 - [Threat model](docs/security/threat-model.md) · [Matriz RBAC](docs/security/rbac-matrix.md)
 - [API](docs/api/README.md) (OpenAPI interativo em `http://localhost:4000/api/docs`)
 - [Deploy e operação](docs/architecture/deployment.md)
+- [Desempenho e carga](docs/architecture/performance.md) — `pnpm --filter @nexora/api perf`
 - [Manual do administrador](docs/manuals/admin.md) · [Manual do utilizador](docs/manuals/user.md) · [Guia de suporte](docs/manuals/support.md)
 - [Decisões pendentes](docs/product/pending-decisions.md) · [Limitações conhecidas](docs/product/known-limitations.md) · [Changelog](CHANGELOG.md)
 

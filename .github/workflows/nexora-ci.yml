@@ -37,6 +37,18 @@ jobs:
       - run: pnpm build
       - name: Manual do utilizador em dia com a ajuda da aplicação
         run: pnpm --filter @nexora/web manual --check
+      # Desempenho e carga (spec 15.1) numa base própria (nexora_perf), em escala reduzida; falha fora do orçamento.
+      - name: Teste de desempenho
+        env:
+          PERF_DATABASE_URL: postgres://postgres:postgres@localhost:5432/nexora_perf
+          PERF_SCALE: "0.2"
+          PERF_OUT: ${{ github.workspace }}/nexora/perf
+          LOG_LEVEL: warn
+        run: pnpm --filter @nexora/api perf
+      - name: Relatório de desempenho
+        if: always()
+        uses: actions/upload-artifact@v4
+        with: { name: perf-report, path: nexora/perf, if-no-files-found: ignore }
 
   # Testes no navegador contra a aplicação a correr: fluxos principais, inglês e acessibilidade (axe, WCAG 2.2 AA).
   e2e:

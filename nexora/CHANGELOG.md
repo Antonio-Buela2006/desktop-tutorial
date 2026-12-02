@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.29.0 — 2026-12-02
+- Teste de desempenho e carga (spec §15.1), `pnpm --filter @nexora/api perf`: base própria recriada a cada execução, 50 000 vendas e 4 empresas vizinhas, 19 cenários (dashboard, pesquisa, listagens, relatórios, previsões, escrita concorrente e carga mista) com orçamento de p95. Corre na CI em escala reduzida, com o relatório como artefacto. Ver `docs/architecture/performance.md`.
+- Correções encontradas pela medição:
+  - dashboard: os totais a receber e vencidos passam a ser calculados em SQL (p95 de 923 para 286 ms);
+  - extrato de cliente: o risco é calculado só para esse cliente (p95 de 1 067 para 52 ms);
+  - novos índices para movimentos de stock, vendas por cliente e ordenação por total;
+  - auditoria: a leitura do último registo da cadeia percorria os registos de todas as empresas em cada escrita; passa a usar um índice próprio (de 13–22 ms para 0,3 ms);
+  - o relatório "a receber" lê só as vendas por pagar.
+- `RATE_LIMIT_MAX` e `LOG_LEVEL` configuráveis.
+- 138 testes de API + 6 de formatação.
+
 ## 0.28.0 — 2026-11-30
 - Formatos de data, número e hora por utilizador (spec §11), em "Segurança da conta":
   - ordem da data (30/11/2026, 2026-11-30 ou 11/30/2026), separadores dos números (1 234,56 · 1.234,56 · 1,234.56) e hora em 24 ou 12 horas, com pré-visualização; cada campo pode ficar "Conforme o idioma";

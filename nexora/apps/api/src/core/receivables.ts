@@ -3,7 +3,7 @@
  * O risco é uma estimativa explicável a partir do histórico de pagamentos da própria empresa,
  * nunca uma certeza nem uma decisão automática (não bloqueia vendas).
  */
-import { and, eq, isNotNull, isNull, type SQL } from "drizzle-orm";
+import { and, eq, isNotNull, isNull, lt, sql as dsql, type SQL } from "drizzle-orm";
 import { db } from "../db/client.js";
 import { customers, salesOrders } from "../db/schema.js";
 import { m, render, type Locale, type Msg } from "./messages.js";
@@ -47,7 +47,12 @@ export type CustomerRisk = {
 /** Risco de atraso por cliente a partir das vendas a prazo (pagas e por pagar). */
 export function riskByCustomer(sales: CreditSale[], now = new Date()): CustomerRisk[] {
   const by = new Map<string, CreditSale[]>();
-  for (const s of sales) if (s.customerId) by.set(s.customerId, [...(by.get(s.customerId) ?? []), s]);
+  for (const s of sales) {
+    if (!s.customerId) continue;
+    const list = by.get(s.customerId);
+    if (list) list.push(s);
+    else by.set(s.customerId, [s]);
+  }
   const out: CustomerRisk[] = [];
   for (const [customerId, list] of by) {
     const settled = list.filter((s) => s.paidAt);
@@ -88,15 +93,33 @@ export function riskByCustomer(sales: CreditSale[], now = new Date()): CustomerR
   return out.sort((a, b) => order[a.level] - order[b.level] || b.overdueAmount - a.overdueAmount);
 }
 
-/** Vendas a prazo da empresa (no âmbito de unidades indicado). */
-async function creditSales(tenantId: string, scope?: SQL) {
+/** Vendas a prazo da empresa (no âmbito de unidades indicado); `openOnly` exclui as já pagas. */
+async function creditSales(tenantId: string, scope?: SQL, openOnly = false) {
   return db.select({ id: salesOrders.id, number: salesOrders.number, customerId: salesOrders.customerId, customer: customers.name, soldAt: salesOrders.soldAt, dueDate: salesOrders.dueDate, total: salesOrders.total, amountPaid: salesOrders.amountPaid, paidAt: salesOrders.paidAt })
     .from(salesOrders).leftJoin(customers, eq(customers.id, salesOrders.customerId))
-    .where(and(eq(salesOrders.tenantId, tenantId), eq(salesOrders.status, "confirmed"), isNull(salesOrders.deletedAt), isNotNull(salesOrders.dueDate), scope));
+    .where(and(eq(salesOrders.tenantId, tenantId), eq(salesOrders.status, "confirmed"), isNull(salesOrders.deletedAt), isNotNull(salesOrders.dueDate), openOnly ? lt(salesOrders.amountPaid, salesOrders.total) : undefined, scope));
+}
+
+/**
+ * Totais em dívida e vencido calculados na base de dados (para o dashboard), com a mesma regra de
+ * `paymentStatus`: vencido quando o vencimento é anterior ao dia de hoje (UTC).
+ */
+export async function receivablesTotals(tenantId: string, scope?: SQL, now = new Date()) {
+  const today = now.toISOString().slice(0, 10);
+  const outstanding = dsql`greatest(0, ${salesOrders.total} - ${salesOrders.amountPaid})`;
+  const [r] = await db
+    .select({
+      total: dsql<string | null>`sum(${outstanding})`,
+      overdue: dsql<string | null>`sum(${outstanding}) filter (where ${salesOrders.dueDate} < ${today})`,
+    })
+    .from(salesOrders)
+    .where(and(eq(salesOrders.tenantId, tenantId), eq(salesOrders.status, "confirmed"), isNull(salesOrders.deletedAt), isNotNull(salesOrders.dueDate), lt(salesOrders.amountPaid, salesOrders.total), scope));
+  const round = (v: string | null) => Math.round(Number(v ?? 0) * 100) / 100;
+  return { total: round(r.total), overdue: round(r.overdue) };
 }
 
 export async function receivables(tenantId: string, scope?: SQL, now = new Date()) {
-  const rows = (await creditSales(tenantId, scope)).map((r) => ({ ...r, dueDate: r.dueDate!, ...paymentStatus({ dueDate: r.dueDate, total: r.total, amountPaid: r.amountPaid }, now) }));
+  const rows = (await creditSales(tenantId, scope, true)).map((r) => ({ ...r, dueDate: r.dueDate!, ...paymentStatus({ dueDate: r.dueDate, total: r.total, amountPaid: r.amountPaid }, now) }));
   const open = rows.filter((r) => r.status !== "paid").sort((a, b) => b.daysOverdue - a.daysOverdue || a.dueDate.localeCompare(b.dueDate));
   const aging = Object.fromEntries(AGING.map((b) => [b.key, 0])) as Record<(typeof AGING)[number]["key"], number>;
   for (const r of open) aging[agingBucket(r.daysOverdue)] = Math.round((aging[agingBucket(r.daysOverdue)] + r.outstanding) * 100) / 100;
@@ -105,8 +128,9 @@ export async function receivables(tenantId: string, scope?: SQL, now = new Date(
   return { total, overdue, aging, items: open };
 }
 
-export async function customerRisk(tenantId: string, scope?: SQL, now = new Date(), locale: Locale = "pt") {
-  const rows = await creditSales(tenantId, scope);
+/** Risco de atraso por cliente; com `customerId` calcula só esse cliente (extrato). */
+export async function customerRisk(tenantId: string, scope?: SQL, now = new Date(), locale: Locale = "pt", customerId?: string) {
+  const rows = await creditSales(tenantId, customerId ? and(scope, eq(salesOrders.customerId, customerId)) : scope);
   const names = new Map(rows.map((r) => [r.customerId, r.customer]));
   return {
     method: render(m("risk.method"), locale),

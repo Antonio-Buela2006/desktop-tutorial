@@ -37,7 +37,7 @@ export async function buildApp() {
     logger: config.isTest
       ? false
       : {
-          level: "info",
+          level: process.env.LOG_LEVEL ?? "info",
           redact: ["req.headers.cookie", "req.headers.authorization"],
           // Sem query string nem tokens no caminho (convites, recuperação de palavra-passe).
           serializers: { req: (r: { method: string; url: string; ip?: string }) => ({ method: r.method, url: scrubUrl(r.url), remoteAddress: r.ip }) },
@@ -64,7 +64,7 @@ export async function buildApp() {
   await app.register(helmet, { contentSecurityPolicy: false });
   await app.register(cors, { origin: config.webOrigin, credentials: true });
   await app.register(cookie);
-  await app.register(rateLimit, { global: true, max: config.isTest ? 10_000 : 300, timeWindow: "1 minute" });
+  await app.register(rateLimit, { global: true, max: config.rateLimitMax, timeWindow: "1 minute" });
   await app.register(multipart, { limits: { fileSize: 10 * 1024 * 1024 + 1, files: 1, fields: 5 } });
   registerObservability(app);
   await app.register(swagger, { openapi: { info: { title: "Nexora API", version: "1.0.0", description: "API v1 da plataforma Nexora (multi-tenant)." } } });

@@ -413,7 +413,12 @@ export const auditEvents = pgTable(
     prevHash: text("prev_hash"),
     hash: text("hash").notNull(),
   },
-  (t) => [index("audit_tenant_created").on(t.tenantId, t.createdAt)],
+  (t) => [
+    index("audit_tenant_created").on(t.tenantId, t.createdAt),
+    // Último registo da cadeia de cada empresa, lido em cada escrita (audit()): sem este índice a procura
+    // percorre a tabela de todas as empresas para trás (docs/architecture/performance.md).
+    index("audit_tenant_id").on(t.tenantId, t.id),
+  ],
 );
 
 export const notifications = pgTable(
@@ -709,7 +714,11 @@ export const stockMovements = pgTable("stock_movements", {
   refId: uuid("ref_id"),
   createdBy: uuid("created_by"),
   createdAt: createdAt(),
-});
+}, (t) => [
+  // Listagem de movimentos (mais recentes primeiro) e histórico por produto.
+  index("stock_movements_tenant_created").on(t.tenantId, t.createdAt),
+  index("stock_movements_tenant_product").on(t.tenantId, t.productId, t.createdAt),
+]);
 
 export type SaleLine = { productId: string; name: string; quantity: number; unitPrice: number; total: number };
 
@@ -734,7 +743,13 @@ export const salesOrders = pgTable(
     createdAt: createdAt(),
     deletedAt: ts("deleted_at"),
   },
-  (t) => [index("sales_tenant_sold").on(t.tenantId, t.soldAt), index("sales_tenant_due").on(t.tenantId, t.dueDate)],
+  (t) => [
+    index("sales_tenant_sold").on(t.tenantId, t.soldAt),
+    index("sales_tenant_due").on(t.tenantId, t.dueDate),
+    // Extrato e risco por cliente; ordenação da listagem por total (teste de desempenho, docs/architecture/performance.md).
+    index("sales_tenant_customer").on(t.tenantId, t.customerId),
+    index("sales_tenant_total").on(t.tenantId, t.total),
+  ],
 );
 
 /** Linha de uma contagem de stock: `expected` é a quantidade no sistema ao criar a contagem. */

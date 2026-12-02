@@ -1,4 +1,4 @@
-import { desc, eq, isNull, sql as dsql } from "drizzle-orm";
+import { eq, isNull, sql as dsql } from "drizzle-orm";
 import { db, type DbOrTx } from "../db/client.js";
 import { auditEvents } from "../db/schema.js";
 import { sha256 } from "./crypto.js";
@@ -33,12 +33,13 @@ export async function audit(input: AuditInput, tx: DbOrTx = db) {
   const run = async (t: DbOrTx) => {
     const chainKey = input.tenantId ?? "platform";
     await t.execute(dsql`select pg_advisory_xact_lock(hashtext(${"audit:" + chainKey}))`);
+    // max(id) por empresa usa o índice (tenant_id, id); um "order by id desc limit 1" levava o PostgreSQL a
+    // percorrer a chave primária para trás por todas as empresas (medido em docs/architecture/performance.md).
+    const scope = input.tenantId ? eq(auditEvents.tenantId, input.tenantId) : isNull(auditEvents.tenantId);
     const [last] = await t
       .select({ hash: auditEvents.hash })
       .from(auditEvents)
-      .where(input.tenantId ? eq(auditEvents.tenantId, input.tenantId) : isNull(auditEvents.tenantId))
-      .orderBy(desc(auditEvents.id))
-      .limit(1);
+      .where(eq(auditEvents.id, t.select({ id: dsql<number>`max(${auditEvents.id})` }).from(auditEvents).where(scope)));
     const prevHash = last?.hash ?? null;
     const createdAt = new Date();
     const body = {
