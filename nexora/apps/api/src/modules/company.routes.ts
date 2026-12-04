@@ -1,5 +1,6 @@
 /** Painel da empresa: utilizadores, funções/permissões, funcionários, definições e titularidade. */
 import type { FastifyInstance } from "fastify";
+import type { RouteSchemas } from "../core/openapi.js";
 import { and, asc, count, desc, eq, ilike, inArray, isNull, or, sql as dsql, type AnyColumn } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.js";
@@ -51,6 +52,8 @@ const employeeBody = z.object({
   salary: z.number().min(0).max(1e12).optional(),
 });
 
+const roleBody = z.object({ name: z.string().trim().min(2).max(80), description: z.string().max(300).default(""), permissions: z.array(z.string()).max(PERMISSIONS.length) });
+
 export async function companyRoutes(app: FastifyInstance) {
   app.get("/api/meta/permissions", async (req) => {
     const ctx = requireCtx(req);
@@ -89,13 +92,7 @@ export async function companyRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "users.invite");
     const body = parse(
-      z.object({
-        email: z.string().email().max(160),
-        name: z.string().trim().min(2).max(120),
-        roleIds: z.array(z.string().uuid()).max(20).default([]),
-        level: z.enum(["member", "secondary_admin"]).default("member"),
-        employeeId: z.string().uuid().optional(),
-      }),
+      postCompanyUsersInviteBody,
       req.body,
     );
     if (body.level === "secondary_admin" && ctx.membership.level !== "primary_admin")
@@ -140,13 +137,7 @@ export async function companyRoutes(app: FastifyInstance) {
     authorize(ctx, "users.edit");
     const { id } = parse(uuidParam, req.params);
     const body = parse(
-      z.object({
-        roles: z.array(z.object({ roleId: z.string().uuid(), validFrom: z.coerce.date().nullable().optional(), validUntil: z.coerce.date().nullable().optional() })).max(20),
-        overrides: z
-          .array(z.object({ permission: z.string(), effect: z.enum(["grant", "deny"]), validFrom: z.coerce.date().nullable().optional(), validUntil: z.coerce.date().nullable().optional(), reason: z.string().max(200).optional() }))
-          .max(60)
-          .default([]),
-      }),
+      putCompanyUsersIdAccessBody,
       req.body,
     );
     const m = await loadMember(ctx, id);
@@ -184,7 +175,7 @@ export async function companyRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "users.edit");
     const { id } = parse(uuidParam, req.params);
-    const { branchIds } = parse(z.object({ branchIds: z.array(z.string().uuid()).max(50) }), req.body);
+    const { branchIds } = parse(putCompanyUsersIdBranchesBody, req.body);
     const m = await loadMember(ctx, id);
     if (m.level !== "member") throw badRequest("Administradores não são restringidos por unidade.");
     const { branches } = await import("../db/schema.js");
@@ -232,7 +223,6 @@ export async function companyRoutes(app: FastifyInstance) {
     return rows.map((r) => ({ ...r, members: counts.find((c) => c.roleId === r.id)?.n ?? 0 }));
   });
 
-  const roleBody = z.object({ name: z.string().trim().min(2).max(80), description: z.string().max(300).default(""), permissions: z.array(z.string()).max(PERMISSIONS.length) });
 
   app.post("/api/company/roles", async (req) => {
     const ctx = requireCtx(req);
@@ -279,7 +269,7 @@ export async function companyRoutes(app: FastifyInstance) {
   app.get("/api/company/employees", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "employees.view");
-    const q = parse(pageQuery.extend({ status: z.enum(["active", "exited", "all"]).default("active"), branchId: z.string().uuid().optional() }), req.query);
+    const q = parse(getCompanyEmployeesQuery, req.query);
     const where = and(
       eq(employees.tenantId, ctx.tenant.id),
       isNull(employees.deletedAt),
@@ -317,7 +307,7 @@ export async function companyRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "employees.edit");
     const { id } = parse(uuidParam, req.params);
-    const body = parse(employeeBody.partial(), req.body);
+    const body = parse(putCompanyEmployeesIdBody, req.body);
     if (body.salary !== undefined && !can(ctx, "employees.view_salary")) throw forbidden("Sem permissão para alterar dados salariais.");
     if (body.branchId !== undefined) body.branchId = await resolveBranchForWrite(ctx, body.branchId);
     const [e] = await db.update(employees).set(body).where(and(eq(employees.id, id), eq(employees.tenantId, ctx.tenant.id), isNull(employees.deletedAt), branchCondition(ctx, employees.branchId))).returning();
@@ -331,7 +321,7 @@ export async function companyRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "employees.offboard");
     const { id } = parse(uuidParam, req.params);
-    const { exitDate } = parse(z.object({ exitDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }), req.body);
+    const { exitDate } = parse(postCompanyEmployeesIdOffboardBody, req.body);
     const [e] = await db.update(employees).set({ status: "exited", exitDate }).where(and(eq(employees.id, id), eq(employees.tenantId, ctx.tenant.id), isNull(employees.deletedAt), branchCondition(ctx, employees.branchId))).returning();
     if (!e) throw notFound();
     const [acct] = await db.select().from(memberships).where(and(eq(memberships.tenantId, ctx.tenant.id), eq(memberships.employeeId, id), eq(memberships.status, "active")));
@@ -364,21 +354,7 @@ export async function companyRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "settings.manage");
     const body = parse(
-      z.object({
-        name: z.string().trim().min(2).max(120),
-        legalName: z.string().trim().max(160).nullable().optional(),
-        taxId: z.string().trim().max(40).nullable().optional(),
-        defaultLocale: z.enum(["pt", "en"]),
-        settings: z.object({
-          require2fa: z.enum(["off", "admins", "all"]),
-          // Políticas mínimas globais de segurança
-          idleTimeoutMinutes: z.number().int().min(5).max(480),
-          maxSessionsPerUser: z.number().int().min(1).max(20),
-          languages: z.array(z.enum(["pt", "en"])).min(1),
-          dateLocale: z.string().max(10),
-          trashRetentionDays: z.number().int().min(7).max(365),
-        }),
-      }),
+      putCompanySettingsBody,
       req.body,
     );
     const settings = { ...ctx.tenant.settings, ...body.settings };
@@ -392,7 +368,7 @@ export async function companyRoutes(app: FastifyInstance) {
   app.post("/api/company/ownership/transfer", async (req) => {
     const ctx = requireCtx(req);
     if (ctx.membership.level !== "primary_admin") throw forbidden("Apenas o administrador principal pode transferir a titularidade.");
-    const body = parse(z.object({ toMembershipId: z.string().uuid(), password: z.string() }), req.body);
+    const body = parse(postCompanyOwnershipTransferBody, req.body);
     if (!(await verifyPassword(body.password, ctx.user.passwordHash))) throw new AppError(401, "INVALID_CREDENTIALS", "Palavra-passe incorreta.");
     const target = await loadMember(ctx, body.toMembershipId);
     if (target.status !== "active" || target.id === ctx.membership.id) throw badRequest("Destinatário inválido.");
@@ -412,7 +388,7 @@ export async function companyRoutes(app: FastifyInstance) {
   app.post("/api/company/ownership/:id/accept", async (req) => {
     const ctx = requireCtx(req);
     const { id } = parse(uuidParam, req.params);
-    const { password } = parse(z.object({ password: z.string() }), req.body);
+    const { password } = parse(postCompanyOwnershipIdAcceptBody, req.body);
     if (!(await verifyPassword(password, ctx.user.passwordHash))) throw new AppError(401, "INVALID_CREDENTIALS", "Palavra-passe incorreta.");
     const [t] = await db.select().from(adminTransfers).where(and(eq(adminTransfers.id, id), eq(adminTransfers.tenantId, ctx.tenant.id), eq(adminTransfers.status, "pending")));
     if (!t || t.toMembershipId !== ctx.membership.id || t.expiresAt < new Date()) throw notFound();
@@ -430,7 +406,7 @@ export async function companyRoutes(app: FastifyInstance) {
   app.get("/api/search", async (req) => {
     const ctx = requireCtx(req);
     if (!ctx.caps.read) return { results: [] };
-    const { q } = parse(z.object({ q: z.string().trim().min(2).max(80) }), req.query);
+    const { q } = parse(getSearchQuery, req.query);
     const like = `%${q}%`;
     const results: { type: string; id: string; title: string; link: string }[] = [];
     const { customers, products } = await import("../db/schema.js");
@@ -462,3 +438,76 @@ export async function disableMembership(ctx: Ctx, membershipId: string, summary:
   });
   void isAdmin;
 }
+
+/* ------------------------------------------------------------------ */
+/* Esquemas de entrada por rota (validação acima; documentação OpenAPI em core/openapi.ts) */
+/* ------------------------------------------------------------------ */
+
+/** POST /api/company/users/invite — corpo. */
+export const postCompanyUsersInviteBody = z.object({
+        email: z.string().email().max(160),
+        name: z.string().trim().min(2).max(120),
+        roleIds: z.array(z.string().uuid()).max(20).default([]),
+        level: z.enum(["member", "secondary_admin"]).default("member"),
+        employeeId: z.string().uuid().optional(),
+      });
+/** PUT /api/company/users/:id/access — corpo. */
+export const putCompanyUsersIdAccessBody = z.object({
+        roles: z.array(z.object({ roleId: z.string().uuid(), validFrom: z.coerce.date().nullable().optional(), validUntil: z.coerce.date().nullable().optional() })).max(20),
+        overrides: z
+          .array(z.object({ permission: z.string(), effect: z.enum(["grant", "deny"]), validFrom: z.coerce.date().nullable().optional(), validUntil: z.coerce.date().nullable().optional(), reason: z.string().max(200).optional() }))
+          .max(60)
+          .default([]),
+      });
+/** PUT /api/company/users/:id/branches — corpo. */
+export const putCompanyUsersIdBranchesBody = z.object({ branchIds: z.array(z.string().uuid()).max(50) });
+/** GET /api/company/employees — parâmetros de consulta. */
+export const getCompanyEmployeesQuery = pageQuery.extend({ status: z.enum(["active", "exited", "all"]).default("active"), branchId: z.string().uuid().optional() });
+/** PUT /api/company/employees/:id — corpo. */
+export const putCompanyEmployeesIdBody = employeeBody.partial();
+/** POST /api/company/employees/:id/offboard — corpo. */
+export const postCompanyEmployeesIdOffboardBody = z.object({ exitDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) });
+/** PUT /api/company/settings — corpo. */
+export const putCompanySettingsBody = z.object({
+        name: z.string().trim().min(2).max(120),
+        legalName: z.string().trim().max(160).nullable().optional(),
+        taxId: z.string().trim().max(40).nullable().optional(),
+        defaultLocale: z.enum(["pt", "en"]),
+        settings: z.object({
+          require2fa: z.enum(["off", "admins", "all"]),
+          // Políticas mínimas globais de segurança
+          idleTimeoutMinutes: z.number().int().min(5).max(480),
+          maxSessionsPerUser: z.number().int().min(1).max(20),
+          languages: z.array(z.enum(["pt", "en"])).min(1),
+          dateLocale: z.string().max(10),
+          trashRetentionDays: z.number().int().min(7).max(365),
+        }),
+      });
+/** POST /api/company/ownership/transfer — corpo. */
+export const postCompanyOwnershipTransferBody = z.object({ toMembershipId: z.string().uuid(), password: z.string() });
+/** POST /api/company/ownership/:id/accept — corpo. */
+export const postCompanyOwnershipIdAcceptBody = z.object({ password: z.string() });
+/** GET /api/search — parâmetros de consulta. */
+export const getSearchQuery = z.object({ q: z.string().trim().min(2).max(80) });
+
+export const routeSchemas: RouteSchemas = {
+  "POST /api/company/users/invite": { body: postCompanyUsersInviteBody },
+  "DELETE /api/company/invitations/:id": { params: uuidParam },
+  "PUT /api/company/users/:id/access": { params: uuidParam, body: putCompanyUsersIdAccessBody },
+  "GET /api/company/users/:id/access": { params: uuidParam },
+  "PUT /api/company/users/:id/branches": { params: uuidParam, body: putCompanyUsersIdBranchesBody },
+  "POST /api/company/users/:id/disable": { params: uuidParam },
+  "POST /api/company/users/:id/enable": { params: uuidParam },
+  "POST /api/company/roles": { body: roleBody },
+  "PUT /api/company/roles/:id": { params: uuidParam, body: roleBody },
+  "DELETE /api/company/roles/:id": { params: uuidParam },
+  "GET /api/company/employees": { query: getCompanyEmployeesQuery },
+  "POST /api/company/employees": { body: employeeBody },
+  "PUT /api/company/employees/:id": { params: uuidParam, body: putCompanyEmployeesIdBody },
+  "POST /api/company/employees/:id/offboard": { params: uuidParam, body: postCompanyEmployeesIdOffboardBody },
+  "DELETE /api/company/employees/:id": { params: uuidParam },
+  "PUT /api/company/settings": { body: putCompanySettingsBody },
+  "POST /api/company/ownership/transfer": { body: postCompanyOwnershipTransferBody },
+  "POST /api/company/ownership/:id/accept": { params: uuidParam, body: postCompanyOwnershipIdAcceptBody },
+  "GET /api/search": { query: getSearchQuery },
+};

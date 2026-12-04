@@ -1,5 +1,6 @@
 /** Subscrição, planos, módulos, capacidade, cancelamento, faturas e pagamentos. */
 import type { FastifyInstance } from "fastify";
+import type { RouteSchemas } from "../core/openapi.js";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db, type DbOrTx } from "../db/client.js";
@@ -105,6 +106,8 @@ async function modulePlan(ctx: Ctx, add: string[], remove: string[]) {
   return { next: [...next], problems, freeSwap: free, monthlyDelta: delta, prorated: amount, swapWindowEndsAt: ctx.subscription.moduleSwapWindowEndsAt };
 }
 
+const modulesBody = z.object({ add: z.array(z.string()).max(18).default([]), remove: z.array(z.string()).max(18).default([]) });
+
 export async function billingRoutes(app: FastifyInstance) {
   app.get("/api/billing/overview", async (req) => {
     const ctx = requireCtx(req);
@@ -152,7 +155,7 @@ export async function billingRoutes(app: FastifyInstance) {
   app.post("/api/billing/plan/preview", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "billing.manage", "billing");
-    const { planCode } = parse(z.object({ planCode: z.string() }), req.body);
+    const { planCode } = parse(postBillingPlanPreviewBody, req.body);
     const p = await planPreview(ctx, planCode);
     return {
       ...p,
@@ -165,7 +168,7 @@ export async function billingRoutes(app: FastifyInstance) {
   app.post("/api/billing/plan/change", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "billing.manage", "billing");
-    const { planCode } = parse(z.object({ planCode: z.string(), confirm: z.literal(true) }), req.body);
+    const { planCode } = parse(postBillingPlanChangeBody, req.body);
     if (ctx.plan.code === planCode) throw badRequest("Já está neste plano.");
     const p = await planPreview(ctx, planCode);
     const inv = await db.transaction(async (tx) => {
@@ -181,7 +184,6 @@ export async function billingRoutes(app: FastifyInstance) {
   });
 
   /* ---- Módulos: troca gratuita nos primeiros 7 dias; depois proporcional ---- */
-  const modulesBody = z.object({ add: z.array(z.string()).max(18).default([]), remove: z.array(z.string()).max(18).default([]) });
 
   app.post("/api/billing/modules/preview", async (req) => {
     const ctx = requireCtx(req);
@@ -193,7 +195,7 @@ export async function billingRoutes(app: FastifyInstance) {
   app.post("/api/billing/modules/apply", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "billing.manage", "billing");
-    const body = parse(modulesBody.extend({ confirm: z.literal(true) }), req.body);
+    const body = parse(postBillingModulesApplyBody, req.body);
     const plan = await modulePlan(ctx, body.add, body.remove);
     if (plan.problems.length) throw new AppError(409, "MODULE_DEPENDENCIES", "Alteração de módulos com conflitos de dependências.", { problems: plan.problems });
     const now = new Date();
@@ -219,7 +221,7 @@ export async function billingRoutes(app: FastifyInstance) {
   app.post("/api/billing/capacity", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "billing.manage", "billing");
-    const body = parse(z.object({ extraUsers: z.number().int().min(0).max(1000).default(0), extraEmployees: z.number().int().min(0).max(10000).default(0) }), req.body);
+    const body = parse(postBillingCapacityBody, req.body);
     if (!body.extraUsers && !body.extraEmployees) throw badRequest("Indique a capacidade a adicionar.");
     if (ctx.subscription.status === "trial") throw badRequest("Durante a demonstração a capacidade é ampla; adicione capacidade após converter para plano pago.");
     const months = ctx.subscription.billingCycle === "yearly" ? 12 : 1;
@@ -239,7 +241,7 @@ export async function billingRoutes(app: FastifyInstance) {
   app.post("/api/billing/ai-credits", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "billing.manage", "billing");
-    const { packCode } = parse(z.object({ packCode: z.string(), authorize: z.literal(true) }), req.body);
+    const { packCode } = parse(postBillingAiCreditsBody, req.body);
     const packs = await getSetting("ai_credit_packs", [] as { code: string; credits: number; price: number }[]);
     const pack = packs.find((p) => p.code === packCode);
     if (!pack) throw badRequest("Pacote inválido.");
@@ -252,7 +254,7 @@ export async function billingRoutes(app: FastifyInstance) {
   app.post("/api/billing/cancel", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "billing.manage", "billing");
-    parse(z.object({ confirm: z.literal(true), reason: z.string().max(500).optional() }), req.body);
+    parse(postBillingCancelBody, req.body);
     if (ctx.subscription.status !== "active") throw badRequest("Só é possível cancelar uma subscrição ativa.");
     await db.update(subscriptions).set({ cancelAtPeriodEnd: true, canceledAt: new Date(), updatedAt: new Date() }).where(eq(subscriptions.tenantId, ctx.tenant.id));
     await audit({ ...auditBase(ctx), action: "subscription.cancel_scheduled", entityType: "subscription", entityId: ctx.subscription.id, summary: `Cancelamento agendado para ${ctx.subscription.currentPeriodEnd?.toISOString().slice(0, 10)}.` });
@@ -273,7 +275,7 @@ export async function billingRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "billing.manage", "billing");
     const body = parse(
-      z.object({ planCode: z.string(), modules: z.array(z.string()).min(1).max(18), billingCycle: z.enum(["monthly", "yearly"]).default("monthly"), extraUsers: z.number().int().min(0).default(0), purgeDemoData: z.boolean() }),
+      postBillingConvertBody,
       req.body,
     );
     if (!["trial"].includes(ctx.subscription.status) && ctx.accessState !== "expired" && ctx.accessState !== "canceled") throw badRequest("A conversão aplica-se a demonstrações ou subscrições terminadas.");
@@ -313,7 +315,7 @@ export async function billingRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "billing.manage", "billing");
     const { id } = parse(uuidParam, req.params);
-    const body = parse(z.object({ provider: z.enum(["sandbox", "bank_transfer", "multicaixa_express"]), idempotencyKey: z.string().min(8).max(80) }), req.body);
+    const body = parse(postBillingInvoicesIdPayBody, req.body);
     const providers = await getSetting<Record<string, boolean>>("payment_providers", { sandbox: true });
     if (!providers[body.provider]) throw new AppError(422, "PROVIDER_UNAVAILABLE", "Este meio de pagamento ainda não está disponível (integração pendente de validação comercial).");
     if (body.provider === "sandbox" && config.isProd) throw forbidden("O fornecedor sandbox não está disponível em produção.");
@@ -347,7 +349,7 @@ export async function billingRoutes(app: FastifyInstance) {
 
   /* ---- Checkout sandbox: simula o fornecedor, que nos chama via webhook assinado ---- */
   app.get("/api/payments/sandbox/:token", async (req) => {
-    const { token } = parse(z.object({ token: z.string().min(10) }), req.params);
+    const { token } = parse(getPaymentsSandboxTokenParams, req.params);
     const [p] = await db.select({ p: payments, inv: invoices, t: tenants.name }).from(payments).innerJoin(invoices, eq(invoices.id, payments.invoiceId)).innerJoin(tenants, eq(tenants.id, payments.tenantId))
       .where(and(eq(payments.checkoutToken, token), eq(payments.provider, "sandbox")));
     if (!p) throw notFound();
@@ -356,8 +358,8 @@ export async function billingRoutes(app: FastifyInstance) {
 
   app.post("/api/payments/sandbox/:token/complete", async (req) => {
     if (config.isProd) throw forbidden();
-    const { token } = parse(z.object({ token: z.string().min(10) }), req.params);
-    const { outcome } = parse(z.object({ outcome: z.enum(["succeeded", "failed"]) }), req.body);
+    const { token } = parse(postPaymentsSandboxTokenCompleteParams, req.params);
+    const { outcome } = parse(postPaymentsSandboxTokenCompleteBody, req.body);
     const [p] = await db.select().from(payments).where(and(eq(payments.checkoutToken, token), eq(payments.provider, "sandbox")));
     if (!p) throw notFound();
     const event = { id: `evt_${randomToken(10)}`, type: `payment.${outcome}`, data: { providerRef: p.providerRef, amount: p.amount } };
@@ -369,7 +371,7 @@ export async function billingRoutes(app: FastifyInstance) {
 
   /** Webhook do fornecedor: assinatura HMAC, idempotência por event id, reprocessamento seguro. */
   app.post("/api/webhooks/payments/:provider", { config: { rateLimit: { max: 120, timeWindow: "1 minute" } } }, async (req, reply) => {
-    const { provider } = parse(z.object({ provider: z.enum(["sandbox", "multicaixa_express", "bank_transfer"]) }), req.params);
+    const { provider } = parse(postWebhooksPaymentsProviderParams, req.params);
     const raw = (req as any).rawBody as string | undefined;
     const sig = String(req.headers["x-nexora-signature"] ?? "");
     if (!raw || !sig || !safeEqual(sig, hmacSha256(config.paymentWebhookSecret, raw))) {
@@ -450,3 +452,49 @@ export async function onInvoicePaid(invoiceId: string) {
 }
 
 export { issueInvoice, loadSub };
+
+/* ------------------------------------------------------------------ */
+/* Esquemas de entrada por rota (validação acima; documentação OpenAPI em core/openapi.ts) */
+/* ------------------------------------------------------------------ */
+
+/** POST /api/billing/plan/preview — corpo. */
+export const postBillingPlanPreviewBody = z.object({ planCode: z.string() });
+/** POST /api/billing/plan/change — corpo. */
+export const postBillingPlanChangeBody = z.object({ planCode: z.string(), confirm: z.literal(true) });
+/** POST /api/billing/modules/apply — corpo. */
+export const postBillingModulesApplyBody = modulesBody.extend({ confirm: z.literal(true) });
+/** POST /api/billing/capacity — corpo. */
+export const postBillingCapacityBody = z.object({ extraUsers: z.number().int().min(0).max(1000).default(0), extraEmployees: z.number().int().min(0).max(10000).default(0) });
+/** POST /api/billing/ai-credits — corpo. */
+export const postBillingAiCreditsBody = z.object({ packCode: z.string(), authorize: z.literal(true) });
+/** POST /api/billing/cancel — corpo. */
+export const postBillingCancelBody = z.object({ confirm: z.literal(true), reason: z.string().max(500).optional() });
+/** POST /api/billing/convert — corpo. */
+export const postBillingConvertBody = z.object({ planCode: z.string(), modules: z.array(z.string()).min(1).max(18), billingCycle: z.enum(["monthly", "yearly"]).default("monthly"), extraUsers: z.number().int().min(0).default(0), purgeDemoData: z.boolean() });
+/** POST /api/billing/invoices/:id/pay — corpo. */
+export const postBillingInvoicesIdPayBody = z.object({ provider: z.enum(["sandbox", "bank_transfer", "multicaixa_express"]), idempotencyKey: z.string().min(8).max(80) });
+/** GET /api/payments/sandbox/:token — parâmetros do caminho. */
+export const getPaymentsSandboxTokenParams = z.object({ token: z.string().min(10) });
+/** POST /api/payments/sandbox/:token/complete — parâmetros do caminho. */
+export const postPaymentsSandboxTokenCompleteParams = z.object({ token: z.string().min(10) });
+/** POST /api/payments/sandbox/:token/complete — corpo. */
+export const postPaymentsSandboxTokenCompleteBody = z.object({ outcome: z.enum(["succeeded", "failed"]) });
+/** POST /api/webhooks/payments/:provider — parâmetros do caminho. */
+export const postWebhooksPaymentsProviderParams = z.object({ provider: z.enum(["sandbox", "multicaixa_express", "bank_transfer"]) });
+
+export const routeSchemas: RouteSchemas = {
+  "POST /api/billing/plan/preview": { body: postBillingPlanPreviewBody },
+  "POST /api/billing/plan/change": { body: postBillingPlanChangeBody },
+  "POST /api/billing/modules/preview": { body: modulesBody },
+  "POST /api/billing/modules/apply": { body: postBillingModulesApplyBody },
+  "POST /api/billing/capacity": { body: postBillingCapacityBody },
+  "POST /api/billing/ai-credits": { body: postBillingAiCreditsBody },
+  "POST /api/billing/cancel": { body: postBillingCancelBody },
+  "POST /api/billing/convert": { body: postBillingConvertBody },
+  "GET /api/billing/invoices/:id": { params: uuidParam },
+  "GET /api/billing/invoices/:id/pdf": { params: uuidParam },
+  "POST /api/billing/invoices/:id/pay": { params: uuidParam, body: postBillingInvoicesIdPayBody },
+  "GET /api/payments/sandbox/:token": { params: getPaymentsSandboxTokenParams },
+  "POST /api/payments/sandbox/:token/complete": { params: postPaymentsSandboxTokenCompleteParams, body: postPaymentsSandboxTokenCompleteBody },
+  "POST /api/webhooks/payments/:provider": { params: postWebhooksPaymentsProviderParams },
+};

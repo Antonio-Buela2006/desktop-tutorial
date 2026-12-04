@@ -4,6 +4,7 @@
  * numa única transação). Permissões, módulo e tenant validados como em qualquer criação.
  */
 import type { FastifyInstance } from "fastify";
+import type { RouteSchemas } from "../core/openapi.js";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.js";
@@ -164,27 +165,39 @@ export async function analyse(ctx: Ctx, dataset: string, csv: string) {
   };
 }
 
+const importBody = z.object({ csv: z.string().min(1).max(5_000_000) });
+
+const importParams = z.object({ dataset: z.enum(["customers", "products"]) });
+
 export async function importRoutes(app: FastifyInstance) {
-  const body = z.object({ csv: z.string().min(1).max(5_000_000) });
-  const params = z.object({ dataset: z.enum(["customers", "products"]) });
 
   app.post("/api/import/:dataset/preview", { bodyLimit: 6_000_000 }, async (req) => {
     const ctx = requireCtx(req);
-    const { dataset } = parse(params, req.params);
+    const { dataset } = parse(importParams, req.params);
     authorize(ctx, DATASETS[dataset].permission);
-    const r = await analyse(ctx, dataset, parse(body, req.body).csv);
+    const r = await analyse(ctx, dataset, parse(importBody, req.body).csv);
     return { ...r, rows: r.rows.slice(0, 500) };
   });
 
   app.post("/api/import/:dataset/commit", { bodyLimit: 6_000_000 }, async (req) => {
     const ctx = requireCtx(req);
-    const { dataset } = parse(params, req.params);
+    const { dataset } = parse(importParams, req.params);
     const def = DATASETS[dataset];
     authorize(ctx, def.permission);
-    const r = await analyse(ctx, dataset, parse(body, req.body).csv);
+    const r = await analyse(ctx, dataset, parse(importBody, req.body).csv);
     // Só as linhas válidas são gravadas; erros e duplicados são ignorados (o utilizador viu-os na pré-visualização).
     const created = await def.insert(ctx, r.rows.filter((x) => x.status === "ok").map((x) => x.data));
     await audit({ ...auditBase(ctx), action: `import.${dataset}`, entityType: dataset, summary: `Importação CSV: ${created} registo(s) criados; ${r.errors} com erros e ${r.duplicates} duplicados ignorados.`, metadata: { total: r.total, created, errors: r.errors, duplicates: r.duplicates } });
     return { created, skipped: r.total - created };
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* Esquemas de entrada por rota (validação acima; documentação OpenAPI em core/openapi.ts) */
+/* ------------------------------------------------------------------ */
+
+
+export const routeSchemas: RouteSchemas = {
+  "POST /api/import/:dataset/preview": { params: importParams, body: importBody },
+  "POST /api/import/:dataset/commit": { params: importParams, body: importBody },
+};

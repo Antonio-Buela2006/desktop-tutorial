@@ -1,5 +1,6 @@
 /** Documentos privados associados a funcionários e clientes (referências documentais). */
 import type { FastifyInstance } from "fastify";
+import type { RouteSchemas } from "../core/openapi.js";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.js";
@@ -107,3 +108,15 @@ export async function purgeDeletedFiles(tenantId: string, cutoff: Date) {
   }
   return n;
 }
+
+/* ------------------------------------------------------------------ */
+/* Esquemas de entrada por rota (validação acima; documentação OpenAPI em core/openapi.ts) */
+/* ------------------------------------------------------------------ */
+
+
+export const routeSchemas: RouteSchemas = {
+  "GET /api/files/:entityType/:entityId": { params: entityParams },
+  "POST /api/files/:entityType/:entityId": { params: entityParams },
+  "GET /api/files/download/:id": { params: uuidParam },
+  "DELETE /api/files/:id": { params: uuidParam },
+};

@@ -1,5 +1,6 @@
 /** Unidades/filiais, preferências de notificação, configuração de alertas, anonimização e primeiros passos. */
 import type { FastifyInstance } from "fastify";
+import type { RouteSchemas } from "../core/openapi.js";
 import { and, asc, count, eq, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.js";
@@ -46,6 +47,8 @@ export const MUTABLE_TYPES = [
   { type: "finance.approval", label: "Despesas a aguardar aprovação" },
 ];
 
+const branchBody = z.object({ code: z.string().trim().min(1).max(20), name: z.string().trim().min(2).max(120), address: z.string().trim().max(300).optional(), isActive: z.boolean().default(true) });
+
 export async function companyExtrasRoutes(app: FastifyInstance) {
   /* ---------------- Unidades / filiais ---------------- */
   app.get("/api/company/branches", async (req) => {
@@ -56,7 +59,6 @@ export async function companyExtrasRoutes(app: FastifyInstance) {
     return rows.map((b) => ({ ...b, employees: counts.find((c) => c.branchId === b.id)?.n ?? 0 }));
   });
 
-  const branchBody = z.object({ code: z.string().trim().min(1).max(20), name: z.string().trim().min(2).max(120), address: z.string().trim().max(300).optional(), isActive: z.boolean().default(true) });
 
   app.post("/api/company/branches", async (req) => {
     const ctx = requireCtx(req);
@@ -76,7 +78,7 @@ export async function companyExtrasRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "settings.manage");
     const { id } = parse(uuidParam, req.params);
-    const body = parse(branchBody.partial(), req.body);
+    const body = parse(putCompanyBranchesIdBody, req.body);
     const [b] = await db.update(branches).set(body).where(and(eq(branches.id, id), eq(branches.tenantId, ctx.tenant.id))).returning();
     if (!b) throw notFound();
     await audit({ ...auditBase(ctx), action: "branch.updated", entityType: "branch", entityId: id, summary: `Unidade "${b.name}" atualizada.`, metadata: body });
@@ -93,12 +95,7 @@ export async function companyExtrasRoutes(app: FastifyInstance) {
   app.put("/api/notifications/preferences", async (req) => {
     const ctx = requireCtx(req);
     const body = parse(
-      z.object({
-        emailEnabled: z.boolean(),
-        mutedTypes: z.array(z.enum(MUTABLE_TYPES.map((t) => t.type) as [string, ...string[]])).max(20),
-        quietStartHour: z.number().int().min(0).max(23).nullable(),
-        quietEndHour: z.number().int().min(0).max(23).nullable(),
-      }),
+      putNotificationsPreferencesBody,
       req.body,
     );
     if ((body.quietStartHour === null) !== (body.quietEndHour === null)) throw badRequest("Indique o início e o fim do horário de silêncio.");
@@ -120,17 +117,7 @@ export async function companyExtrasRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "settings.manage");
     const body = parse(
-      z.object({
-        lowStock: z.boolean(),
-        abnormalExpense: z.boolean(),
-        abnormalExpenseMultiplier: z.number().min(1.5).max(20),
-        salesDrop: z.boolean(),
-        salesDropPct: z.number().int().min(5).max(90),
-        emailCritical: z.boolean(),
-        escalateAfterHours: z.number().int().min(0).max(168).default(24),
-        overdueReceivables: z.boolean().default(true),
-        recipientRoles: z.array(z.string().max(60)).max(30).default([]),
-      }),
+      putCompanyAlertsBody,
       req.body,
     );
     if (body.recipientRoles.length) {
@@ -147,7 +134,7 @@ export async function companyExtrasRoutes(app: FastifyInstance) {
   app.put("/api/company/legal-hold", async (req) => {
     const ctx = requireCtx(req);
     if (ctx.membership.level !== "primary_admin") throw new AppError(403, "FORBIDDEN", "Apenas o administrador principal pode alterar a retenção legal.");
-    const { enabled, reason } = parse(z.object({ enabled: z.boolean(), reason: z.string().trim().min(5).max(300) }), req.body);
+    const { enabled, reason } = parse(putCompanyLegalHoldBody, req.body);
     await db.update(tenants).set({ settings: { ...ctx.tenant.settings, legalHold: enabled } }).where(eq(tenants.id, ctx.tenant.id));
     await audit({ ...auditBase(ctx), action: enabled ? "legal_hold.enabled" : "legal_hold.disabled", entityType: "tenant", entityId: ctx.tenant.id, summary: `Retenção legal ${enabled ? "ativada" : "desativada"}: ${reason}` });
     return { ok: true };
@@ -159,7 +146,7 @@ export async function companyExtrasRoutes(app: FastifyInstance) {
     authorize(ctx, "employees.edit");
     authorize(ctx, "employees.delete");
     const { id } = parse(uuidParam, req.params);
-    parse(z.object({ confirm: z.literal(true) }), req.body);
+    parse(postCompanyEmployeesIdAnonymizeBody, req.body);
     if (ctx.tenant.settings.legalHold) throw new AppError(409, "LEGAL_HOLD", "A empresa está sob retenção legal: não é possível anonimizar dados.");
     const [e] = await db.select().from(employees).where(and(eq(employees.id, id), eq(employees.tenantId, ctx.tenant.id)));
     if (!e) throw notFound();
@@ -204,3 +191,42 @@ export async function companyExtrasRoutes(app: FastifyInstance) {
     return { steps, completed: steps.filter((s) => s.done).length, total: steps.length };
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* Esquemas de entrada por rota (validação acima; documentação OpenAPI em core/openapi.ts) */
+/* ------------------------------------------------------------------ */
+
+/** PUT /api/company/branches/:id — corpo. */
+export const putCompanyBranchesIdBody = branchBody.partial();
+/** PUT /api/notifications/preferences — corpo. */
+export const putNotificationsPreferencesBody = z.object({
+        emailEnabled: z.boolean(),
+        mutedTypes: z.array(z.enum(MUTABLE_TYPES.map((t) => t.type) as [string, ...string[]])).max(20),
+        quietStartHour: z.number().int().min(0).max(23).nullable(),
+        quietEndHour: z.number().int().min(0).max(23).nullable(),
+      });
+/** PUT /api/company/alerts — corpo. */
+export const putCompanyAlertsBody = z.object({
+        lowStock: z.boolean(),
+        abnormalExpense: z.boolean(),
+        abnormalExpenseMultiplier: z.number().min(1.5).max(20),
+        salesDrop: z.boolean(),
+        salesDropPct: z.number().int().min(5).max(90),
+        emailCritical: z.boolean(),
+        escalateAfterHours: z.number().int().min(0).max(168).default(24),
+        overdueReceivables: z.boolean().default(true),
+        recipientRoles: z.array(z.string().max(60)).max(30).default([]),
+      });
+/** PUT /api/company/legal-hold — corpo. */
+export const putCompanyLegalHoldBody = z.object({ enabled: z.boolean(), reason: z.string().trim().min(5).max(300) });
+/** POST /api/company/employees/:id/anonymize — corpo. */
+export const postCompanyEmployeesIdAnonymizeBody = z.object({ confirm: z.literal(true) });
+
+export const routeSchemas: RouteSchemas = {
+  "POST /api/company/branches": { body: branchBody },
+  "PUT /api/company/branches/:id": { params: uuidParam, body: putCompanyBranchesIdBody },
+  "PUT /api/notifications/preferences": { body: putNotificationsPreferencesBody },
+  "PUT /api/company/alerts": { body: putCompanyAlertsBody },
+  "PUT /api/company/legal-hold": { body: putCompanyLegalHoldBody },
+  "POST /api/company/employees/:id/anonymize": { params: uuidParam, body: postCompanyEmployeesIdAnonymizeBody },
+};

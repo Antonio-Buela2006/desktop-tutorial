@@ -1,4 +1,5 @@
 import { asLocale, describePreview } from "../core/messages.js";
+import type { RouteSchemas } from "../core/openapi.js";
 import { companyProfile } from "./profile.js";
 import type { FastifyInstance } from "fastify";
 import { and, desc, eq, gte, sum } from "drizzle-orm";
@@ -16,14 +17,14 @@ import { getSetting } from "../modules/billing.routes.js";
 export async function aiRoutes(app: FastifyInstance) {
   app.post("/api/ai/chat", { config: { rateLimit: { max: 20, timeWindow: "1 minute" } } }, async (req) => {
     const ctx = requireCtx(req);
-    const body = parse(z.object({ message: z.string().trim().min(1).max(2000), locale: z.enum(["pt", "en"]).optional() }), req.body);
+    const body = parse(postAiChatBody, req.body);
     return chat(ctx, body.message, body.locale ?? ctx.user.locale);
   });
 
   /** Execução direta de uma ferramenta de leitura (ex.: assistente contextual dentro de um módulo). */
   app.post("/api/ai/tools/:name", async (req) => {
     const ctx = requireCtx(req);
-    const { name } = parse(z.object({ name: z.string() }), req.params);
+    const { name } = parse(postAiToolsNameParams, req.params);
     const policy = await getPolicy(ctx.tenant.id);
     authorize(ctx, "ai.use", "read");
     if (!policy.enabled) throw forbidden("A IA está desativada pela sua empresa.", "AI_DISABLED");
@@ -39,7 +40,7 @@ export async function aiRoutes(app: FastifyInstance) {
   app.get("/api/ai/actions", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "ai.use", "read");
-    const { status } = parse(z.object({ status: z.enum(["pending", "executed", "rejected", "failed", "all"]).default("pending") }), req.query);
+    const { status } = parse(getAiActionsQuery, req.query);
     const mine = !can(ctx, "ai.approve");
     const rows = await db
       .select({ a: aiActions, requester: users.name })
@@ -55,7 +56,7 @@ export async function aiRoutes(app: FastifyInstance) {
   app.post("/api/ai/actions/:id/decision", async (req) => {
     const ctx = requireCtx(req);
     const { id } = parse(uuidParam, req.params);
-    const { decision } = parse(z.object({ decision: z.enum(["approve", "reject"]) }), req.body);
+    const { decision } = parse(postAiActionsIdDecisionBody, req.body);
     return decideAction(ctx, id, decision);
   });
 
@@ -120,18 +121,7 @@ export async function aiRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "ai.configure", "billing");
     const body = parse(
-      z.object({
-        enabled: z.boolean(),
-        accessLevel: z.enum(["restricted", "custom", "general"]),
-        allowedModules: z.array(z.string()).max(18),
-        autonomy: z.enum(["suggest_only", "simple_auto"]),
-        dualApprovalFinancial: z.boolean(),
-        disabledModules: z.array(z.string()).max(18),
-        languages: z.array(z.enum(["pt", "en"])).min(1),
-        alertsEnabled: z.boolean(),
-        learningEnabled: z.boolean(),
-        delegatedTo: z.array(z.string().uuid()).max(20).optional(),
-      }),
+      putAiPolicyBody,
       req.body,
     );
     const before = await getPolicy(ctx.tenant.id);
@@ -146,3 +136,38 @@ export async function aiRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* Esquemas de entrada por rota (validação acima; documentação OpenAPI em core/openapi.ts) */
+/* ------------------------------------------------------------------ */
+
+/** POST /api/ai/chat — corpo. */
+export const postAiChatBody = z.object({ message: z.string().trim().min(1).max(2000), locale: z.enum(["pt", "en"]).optional() });
+/** POST /api/ai/tools/:name — parâmetros do caminho. */
+export const postAiToolsNameParams = z.object({ name: z.string() });
+/** GET /api/ai/actions — parâmetros de consulta. */
+export const getAiActionsQuery = z.object({ status: z.enum(["pending", "executed", "rejected", "failed", "all"]).default("pending") });
+/** POST /api/ai/actions/:id/decision — corpo. */
+export const postAiActionsIdDecisionBody = z.object({ decision: z.enum(["approve", "reject"]) });
+/** PUT /api/ai/policy — corpo. */
+export const putAiPolicyBody = z.object({
+        enabled: z.boolean(),
+        accessLevel: z.enum(["restricted", "custom", "general"]),
+        allowedModules: z.array(z.string()).max(18),
+        autonomy: z.enum(["suggest_only", "simple_auto"]),
+        dualApprovalFinancial: z.boolean(),
+        disabledModules: z.array(z.string()).max(18),
+        languages: z.array(z.enum(["pt", "en"])).min(1),
+        alertsEnabled: z.boolean(),
+        learningEnabled: z.boolean(),
+        delegatedTo: z.array(z.string().uuid()).max(20).optional(),
+      });
+
+export const routeSchemas: RouteSchemas = {
+  "POST /api/ai/chat": { body: postAiChatBody },
+  "POST /api/ai/tools/:name": { params: postAiToolsNameParams },
+  "GET /api/ai/actions": { query: getAiActionsQuery },
+  "POST /api/ai/actions/:id/decision": { params: uuidParam, body: postAiActionsIdDecisionBody },
+  "POST /api/ai/actions/:id/cancel": { params: uuidParam },
+  "PUT /api/ai/policy": { body: putAiPolicyBody },
+};

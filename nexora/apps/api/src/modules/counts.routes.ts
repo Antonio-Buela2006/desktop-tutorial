@@ -6,6 +6,7 @@
  * (por exemplo, vendas) não são contados a dobrar.
  */
 import type { FastifyInstance } from "fastify";
+import type { RouteSchemas } from "../core/openapi.js";
 import { and, count, desc, eq, inArray, isNull, or, sql as dsql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.js";
@@ -45,7 +46,7 @@ export async function countRoutes(app: FastifyInstance) {
   app.get("/api/inventory/counts", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "inventory.view");
-    const q = parse(pageQuery.extend({ status: z.enum(["open", "applied", "canceled"]).optional() }), req.query);
+    const q = parse(getInventoryCountsQuery, req.query);
     const where = and(eq(stockCounts.tenantId, ctx.tenant.id), scopeCondition(ctx), q.status ? eq(stockCounts.status, q.status) : undefined);
     const rows = await db.select().from(stockCounts).where(where).orderBy(desc(stockCounts.createdAt)).limit(q.pageSize).offset((q.page - 1) * q.pageSize);
     const [{ n }] = await db.select({ n: count() }).from(stockCounts).where(where);
@@ -62,7 +63,7 @@ export async function countRoutes(app: FastifyInstance) {
   app.post("/api/inventory/counts", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "inventory.adjust");
-    const body = parse(z.object({ branchId: z.string().uuid().nullable(), productIds: z.array(z.string().uuid()).max(2000).optional(), note: z.string().trim().max(300).default("") }), req.body);
+    const body = parse(postInventoryCountsBody, req.body);
     if (ctx.branchScope && !body.branchId) throw forbidden("Sem acesso ao armazém central.", "BRANCH_OUT_OF_SCOPE");
     const branchId = body.branchId ? await resolveBranchForWrite(ctx, body.branchId) : null;
     return db.transaction(async (tx) => {
@@ -88,7 +89,7 @@ export async function countRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "inventory.adjust");
     const { id } = parse(uuidParam, req.params);
-    const body = parse(z.object({ lines: z.array(z.object({ productId: z.string().uuid(), counted: z.number().int().min(0).max(1e9).nullable() })).min(1).max(2000) }), req.body);
+    const body = parse(putInventoryCountsIdLinesBody, req.body);
     return db.transaction(async (tx) => {
       const [c] = await tx.select().from(stockCounts).where(and(eq(stockCounts.id, id), eq(stockCounts.tenantId, ctx.tenant.id), scopeCondition(ctx))).for("update");
       if (!c) throw notFound();
@@ -161,3 +162,24 @@ export async function countRoutes(app: FastifyInstance) {
     return pdf;
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* Esquemas de entrada por rota (validação acima; documentação OpenAPI em core/openapi.ts) */
+/* ------------------------------------------------------------------ */
+
+/** GET /api/inventory/counts — parâmetros de consulta. */
+export const getInventoryCountsQuery = pageQuery.extend({ status: z.enum(["open", "applied", "canceled"]).optional() });
+/** POST /api/inventory/counts — corpo. */
+export const postInventoryCountsBody = z.object({ branchId: z.string().uuid().nullable(), productIds: z.array(z.string().uuid()).max(2000).optional(), note: z.string().trim().max(300).default("") });
+/** PUT /api/inventory/counts/:id/lines — corpo. */
+export const putInventoryCountsIdLinesBody = z.object({ lines: z.array(z.object({ productId: z.string().uuid(), counted: z.number().int().min(0).max(1e9).nullable() })).min(1).max(2000) });
+
+export const routeSchemas: RouteSchemas = {
+  "GET /api/inventory/counts": { query: getInventoryCountsQuery },
+  "GET /api/inventory/counts/:id": { params: uuidParam },
+  "POST /api/inventory/counts": { body: postInventoryCountsBody },
+  "PUT /api/inventory/counts/:id/lines": { params: uuidParam, body: putInventoryCountsIdLinesBody },
+  "POST /api/inventory/counts/:id/apply": { params: uuidParam },
+  "POST /api/inventory/counts/:id/cancel": { params: uuidParam },
+  "GET /api/inventory/counts/:id/sheet.pdf": { params: uuidParam },
+};

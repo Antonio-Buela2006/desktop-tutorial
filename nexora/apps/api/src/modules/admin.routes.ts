@@ -5,6 +5,7 @@
  * concessão temporária autorizada pela empresa.
  */
 import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { RouteSchemas } from "../core/openapi.js";
 import { and, count, desc, eq, gt, isNull, sql as dsql, sum } from "drizzle-orm";
 import { z } from "zod";
 import { generateSecret, generateURI, verify as verifyTotp } from "otplib";
@@ -67,7 +68,7 @@ export const adminAudit = (a: Admin, req: FastifyRequest) => ({ actorType: "plat
 
 export async function adminRoutes(app: FastifyInstance) {
   app.post("/api/admin/auth/login", { config: { rateLimit: { max: 5, timeWindow: "1 minute" } } }, async (req, reply) => {
-    const body = parse(z.object({ email: z.string().email(), password: z.string(), code: z.string().optional() }), req.body);
+    const body = parse(postAdminAuthLoginBody, req.body);
     assertIpAllowed(req.ip);
     const [a] = await db.select().from(platformAdmins).where(eq(platformAdmins.email, body.email.toLowerCase()));
     const ok = !!a && a.isActive && (await verifyPassword(body.password, a.passwordHash));
@@ -107,7 +108,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.post("/api/admin/2fa/enable", async (req) => {
     const { admin } = await requireAdmin(req);
-    const { code } = parse(z.object({ code: z.string().regex(/^\d{6}$/) }), req.body);
+    const { code } = parse(postAdmin2faEnableBody, req.body);
     const [a] = await db.select().from(platformAdmins).where(eq(platformAdmins.id, admin.id));
     if (!a.totpSecret || !(await verifyTotp({ secret: decrypt(a.totpSecret), token: code, epochTolerance: 30 })).valid) throw new AppError(401, "INVALID_CODE", "Código inválido.");
     await db.update(platformAdmins).set({ totpEnabled: true }).where(eq(platformAdmins.id, a.id));
@@ -132,7 +133,7 @@ export async function adminRoutes(app: FastifyInstance) {
   app.post("/api/admin/tenants/:id/extend-trial", async (req) => {
     const { admin } = await requireAdmin(req, "commercial");
     const { id } = parse(uuidParam, req.params);
-    const { days, reason } = parse(z.object({ days: z.number().int().min(1).max(30), reason: z.string().min(5).max(300) }), req.body);
+    const { days, reason } = parse(postAdminTenantsIdExtendTrialBody, req.body);
     const [s] = await db.select().from(subscriptions).where(and(eq(subscriptions.tenantId, id), eq(subscriptions.status, "trial")));
     if (!s) throw notFound();
     const base = s.trialEndsAt && s.trialEndsAt > new Date() ? s.trialEndsAt : new Date();
@@ -166,13 +167,8 @@ export async function adminRoutes(app: FastifyInstance) {
   app.put("/api/admin/plans/:id", async (req) => {
     const { admin } = await requireAdmin(req, "commercial");
     const { id } = parse(uuidParam, req.params);
-    const n = z.number().min(0).nullable();
-    const ni = z.number().int().min(0).nullable();
     const body = parse(
-      z.object({
-        name: z.string().min(2).max(60), description: z.string().max(400), priceMonthly: n, priceYearly: n, maxEmployees: ni, maxUsers: ni, maxSecondaryAdmins: ni,
-        includedModules: ni, aiCreditsMonthly: ni, extraUserPrice: n, extraModulePrice: n, commercialConfirmed: z.boolean(), isActive: z.boolean(), currency: z.string().length(3),
-      }),
+      putAdminPlansIdBody,
       req.body,
     );
     const [before] = await db.select().from(plans).where(eq(plans.id, id));
@@ -190,12 +186,9 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.put("/api/admin/modules/:code", async (req) => {
     const { admin } = await requireAdmin(req, "commercial");
-    const { code } = parse(z.object({ code: z.string() }), req.params);
+    const { code } = parse(putAdminModulesCodeParams, req.params);
     const body = parse(
-      z.object({
-        name: z.string().min(2).max(80), description: z.string().max(400), status: z.enum(["active", "pending", "inactive"]), provisional: z.boolean(),
-        priceMonthly: z.number().min(0).nullable(), dependsOn: z.array(z.string()).max(17), minPlan: z.string().nullable(),
-      }),
+      putAdminModulesCodeBody,
       req.body,
     );
     const [before] = await db.select().from(moduleCatalog).where(eq(moduleCatalog.code, code));
@@ -214,8 +207,8 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.put("/api/admin/settings/:key", async (req) => {
     const { admin } = await requireAdmin(req, "settings");
-    const { key } = parse(z.object({ key: z.enum(["ai_costs", "ai_credit_packs", "retention", "tax", "payment_providers"]) }), req.params);
-    const { value } = parse(z.object({ value: z.any() }), req.body);
+    const { key } = parse(putAdminSettingsKeyParams, req.params);
+    const { value } = parse(putAdminSettingsKeyBody, req.body);
     const [before] = await db.select().from(platformSettings).where(eq(platformSettings.key, key));
     await db.insert(platformSettings).values({ key, value }).onConflictDoUpdate({ target: platformSettings.key, set: { value, updatedAt: new Date() } });
     await audit({ tenantId: null, ...adminAudit(admin, req), action: "admin.setting_updated", entityType: "setting", entityId: key, summary: `Parâmetro global ${key} alterado.`, metadata: { before: before?.value ?? null, after: value } });
@@ -232,7 +225,7 @@ export async function adminRoutes(app: FastifyInstance) {
   app.post("/api/admin/payments/:id/confirm", async (req) => {
     const { admin } = await requireAdmin(req, "payments");
     const { id } = parse(uuidParam, req.params);
-    const { amount, note } = parse(z.object({ amount: z.number().positive(), note: z.string().min(3).max(300) }), req.body);
+    const { amount, note } = parse(postAdminPaymentsIdConfirmBody, req.body);
     const [p] = await db.select().from(payments).where(eq(payments.id, id));
     if (!p) throw notFound();
     const result = await confirmPayment(id, amount, admin.id);
@@ -272,7 +265,7 @@ export async function adminRoutes(app: FastifyInstance) {
 
   app.get("/api/admin/support/grants/:id/data/:dataset", async (req) => {
     const { admin } = await requireAdmin(req, "support");
-    const { id, dataset } = parse(z.object({ id: z.string().uuid(), dataset: z.string() }), req.params);
+    const { id, dataset } = parse(getAdminSupportGrantsIdDataDatasetParams, req.params);
     const now = new Date();
     const [g] = await db.select().from(supportAccessGrants).where(and(eq(supportAccessGrants.id, id), eq(supportAccessGrants.platformAdminEmail, admin.email)));
     if (!g || g.revokedAt || g.startsAt > now || g.endsAt <= now) throw forbidden("Sem concessão de acesso ativa.");
@@ -285,3 +278,47 @@ export async function adminRoutes(app: FastifyInstance) {
     return rows;
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* Esquemas de entrada por rota (validação acima; documentação OpenAPI em core/openapi.ts) */
+/* ------------------------------------------------------------------ */
+
+/** POST /api/admin/auth/login — corpo. */
+export const postAdminAuthLoginBody = z.object({ email: z.string().email(), password: z.string(), code: z.string().optional() });
+/** POST /api/admin/2fa/enable — corpo. */
+export const postAdmin2faEnableBody = z.object({ code: z.string().regex(/^\d{6}$/) });
+/** POST /api/admin/tenants/:id/extend-trial — corpo. */
+export const postAdminTenantsIdExtendTrialBody = z.object({ days: z.number().int().min(1).max(30), reason: z.string().min(5).max(300) });
+/** PUT /api/admin/plans/:id — corpo. */
+const planMoney = z.number().min(0).nullable();
+const planInt = z.number().int().min(0).nullable();
+export const putAdminPlansIdBody = z.object({
+        name: z.string().min(2).max(60), description: z.string().max(400), priceMonthly: planMoney, priceYearly: planMoney, maxEmployees: planInt, maxUsers: planInt, maxSecondaryAdmins: planInt,
+        includedModules: planInt, aiCreditsMonthly: planInt, extraUserPrice: planMoney, extraModulePrice: planMoney, commercialConfirmed: z.boolean(), isActive: z.boolean(), currency: z.string().length(3),
+      });
+/** PUT /api/admin/modules/:code — parâmetros do caminho. */
+export const putAdminModulesCodeParams = z.object({ code: z.string() });
+/** PUT /api/admin/modules/:code — corpo. */
+export const putAdminModulesCodeBody = z.object({
+        name: z.string().min(2).max(80), description: z.string().max(400), status: z.enum(["active", "pending", "inactive"]), provisional: z.boolean(),
+        priceMonthly: z.number().min(0).nullable(), dependsOn: z.array(z.string()).max(17), minPlan: z.string().nullable(),
+      });
+/** PUT /api/admin/settings/:key — parâmetros do caminho. */
+export const putAdminSettingsKeyParams = z.object({ key: z.enum(["ai_costs", "ai_credit_packs", "retention", "tax", "payment_providers"]) });
+/** PUT /api/admin/settings/:key — corpo. */
+export const putAdminSettingsKeyBody = z.object({ value: z.any() });
+/** POST /api/admin/payments/:id/confirm — corpo. */
+export const postAdminPaymentsIdConfirmBody = z.object({ amount: z.number().positive(), note: z.string().min(3).max(300) });
+/** GET /api/admin/support/grants/:id/data/:dataset — parâmetros do caminho. */
+export const getAdminSupportGrantsIdDataDatasetParams = z.object({ id: z.string().uuid(), dataset: z.string() });
+
+export const routeSchemas: RouteSchemas = {
+  "POST /api/admin/auth/login": { body: postAdminAuthLoginBody },
+  "POST /api/admin/2fa/enable": { body: postAdmin2faEnableBody },
+  "POST /api/admin/tenants/:id/extend-trial": { params: uuidParam, body: postAdminTenantsIdExtendTrialBody },
+  "PUT /api/admin/plans/:id": { params: uuidParam, body: putAdminPlansIdBody },
+  "PUT /api/admin/modules/:code": { params: putAdminModulesCodeParams, body: putAdminModulesCodeBody },
+  "PUT /api/admin/settings/:key": { params: putAdminSettingsKeyParams, body: putAdminSettingsKeyBody },
+  "POST /api/admin/payments/:id/confirm": { params: uuidParam, body: postAdminPaymentsIdConfirmBody },
+  "GET /api/admin/support/grants/:id/data/:dataset": { params: getAdminSupportGrantsIdDataDatasetParams },
+};

@@ -1,4 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import type { RouteSchemas } from "../core/openapi.js";
 import { and, asc, desc, eq, gt, isNull, ne } from "drizzle-orm";
 import { z } from "zod";
 import { generateSecret, generateURI, verify as verifyTotp } from "otplib";
@@ -82,6 +83,12 @@ const signupSchema = z.object({
   acceptTerms: z.literal(true),
 });
 
+const formatsBody = z.object({
+  dateOrder: z.enum(["dmy", "ymd", "mdy"]).nullable().optional(),
+  numberStyle: z.enum(["space_comma", "dot_comma", "comma_dot"]).nullable().optional(),
+  clock: z.enum(["24h", "12h"]).nullable().optional(),
+}).strict();
+
 export async function authRoutes(app: FastifyInstance) {
   const loginLimit = { config: { rateLimit: { max: config.isTest ? 1000 : 10, timeWindow: "1 minute" } } };
 
@@ -97,7 +104,7 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   app.post("/api/auth/login", loginLimit, async (req, reply) => {
-    const body = parse(z.object({ email: z.string().email(), password: z.string().max(200), tenantId: z.string().uuid().optional() }), req.body);
+    const body = parse(postAuthLoginBody, req.body);
     assertIpAllowed(req.ip);
     const [user] = await db.select().from(users).where(eq(users.email, body.email.trim().toLowerCase()));
     const fail = () => new AppError(401, "INVALID_CREDENTIALS", "E-mail ou palavra-passe incorretos.");
@@ -164,7 +171,7 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.post("/api/auth/switch-company", async (req, reply) => {
     const ctx = requireCtx(req);
-    const { tenantId } = parse(z.object({ tenantId: z.string().uuid() }), req.body);
+    const { tenantId } = parse(postAuthSwitchCompanyBody, req.body);
     const [m] = await db.select().from(memberships).where(and(eq(memberships.userId, ctx.user.id), eq(memberships.tenantId, tenantId), eq(memberships.status, "active")));
     if (!m) throw notFound();
     await db.update(sessions).set({ revokedAt: new Date() }).where(eq(sessions.id, ctx.sessionId));
@@ -199,15 +206,10 @@ export async function authRoutes(app: FastifyInstance) {
     };
   });
 
-  const formatsBody = z.object({
-    dateOrder: z.enum(["dmy", "ymd", "mdy"]).nullable().optional(),
-    numberStyle: z.enum(["space_comma", "dot_comma", "comma_dot"]).nullable().optional(),
-    clock: z.enum(["24h", "12h"]).nullable().optional(),
-  }).strict();
 
   app.patch("/api/auth/me", async (req) => {
     const ctx = requireCtx(req);
-    const body = parse(z.object({ name: z.string().trim().min(2).max(120).optional(), locale: z.enum(["pt", "en"]).optional(), formats: formatsBody.optional() }), req.body);
+    const body = parse(patchAuthMeBody, req.body);
     const { formats, ...rest } = body;
     const set: Partial<typeof users.$inferInsert> = { ...rest };
     // null num campo repõe o valor do idioma; campos omitidos mantêm-se.
@@ -222,7 +224,7 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.post("/api/auth/password", async (req) => {
     const ctx = requireCtx(req);
-    const body = parse(z.object({ current: z.string(), next: z.string().max(200) }), req.body);
+    const body = parse(postAuthPasswordBody, req.body);
     if (!(await verifyPassword(body.current, ctx.user.passwordHash))) throw badRequest("Palavra-passe atual incorreta.");
     const err = passwordProblems(body.next);
     if (err) throw badRequest(err);
@@ -250,7 +252,7 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.post("/api/auth/2fa/verify", { config: { rateLimit: { max: 10, timeWindow: "1 minute" } } }, async (req) => {
     const ctx = requireCtx(req, { allowMfaPending: true });
-    const { code } = parse(z.object({ code: z.string().min(6).max(20) }), req.body);
+    const { code } = parse(postAuth2faVerifyBody, req.body);
     assertIpAllowed(req.ip);
     const kind = await checkTotp(ctx.user, code);
     if (!kind) await recordAuthFailure(req.ip, "2fa");
@@ -271,7 +273,7 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.post("/api/auth/2fa/enable", async (req) => {
     const ctx = requireCtx(req, { allowEnrollment: true });
-    const { code } = parse(z.object({ code: z.string().regex(/^\d{6}$/) }), req.body);
+    const { code } = parse(postAuth2faEnableBody, req.body);
     const [u] = await db.select().from(users).where(eq(users.id, ctx.user.id));
     if (!u.totpSecret) throw badRequest("Inicie a configuração do 2FA primeiro.");
     const r = await verifyTotp({ secret: decrypt(u.totpSecret), token: code, epochTolerance: 30 });
@@ -285,7 +287,7 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.post("/api/auth/2fa/disable", async (req) => {
     const ctx = requireCtx(req);
-    const body = parse(z.object({ password: z.string(), code: z.string() }), req.body);
+    const body = parse(postAuth2faDisableBody, req.body);
     const policy = ctx.tenant.settings.require2fa;
     if (policy === "all" || (policy === "admins" && ctx.membership.level !== "member"))
       throw new AppError(403, "MFA_REQUIRED_BY_POLICY", "A política da empresa exige 2FA para a sua conta.");
@@ -310,7 +312,7 @@ export async function authRoutes(app: FastifyInstance) {
 
   app.delete("/api/auth/sessions/:id", async (req) => {
     const ctx = requireCtx(req);
-    const { id } = parse(z.object({ id: z.string().uuid() }), req.params);
+    const { id } = parse(deleteAuthSessionsIdParams, req.params);
     const res = await db.update(sessions).set({ revokedAt: new Date() }).where(and(eq(sessions.id, id), eq(sessions.userId, ctx.user.id))).returning({ id: sessions.id });
     if (!res.length) throw notFound();
     await audit({ ...auditBase(ctx), action: "auth.session_revoked", entityType: "session", entityId: id, summary: "Sessão terminada remotamente." });
@@ -320,7 +322,7 @@ export async function authRoutes(app: FastifyInstance) {
   /* ---------------- Recuperação de conta ---------------- */
 
   app.post("/api/auth/password/forgot", loginLimit, async (req) => {
-    const { email } = parse(z.object({ email: z.string().email() }), req.body);
+    const { email } = parse(postAuthPasswordForgotBody, req.body);
     const [u] = await db.select().from(users).where(eq(users.email, email.toLowerCase()));
     if (u) {
       const token = randomToken();
@@ -332,7 +334,7 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   app.post("/api/auth/password/reset", loginLimit, async (req) => {
-    const body = parse(z.object({ token: z.string().min(10), password: z.string().max(200) }), req.body);
+    const body = parse(postAuthPasswordResetBody, req.body);
     const err = passwordProblems(body.password);
     if (err) throw badRequest(err);
     const [r] = await db.select().from(passwordResets).where(and(eq(passwordResets.tokenHash, sha256(body.token)), isNull(passwordResets.usedAt), gt(passwordResets.expiresAt, new Date())));
@@ -347,7 +349,7 @@ export async function authRoutes(app: FastifyInstance) {
   /* ---------------- Convites ---------------- */
 
   app.get("/api/auth/invitations/:token", async (req) => {
-    const { token } = parse(z.object({ token: z.string().min(10) }), req.params);
+    const { token } = parse(getAuthInvitationsTokenParams, req.params);
     const [inv] = await db.select({ i: invitations, t: tenants }).from(invitations).innerJoin(tenants, eq(tenants.id, invitations.tenantId))
       .where(and(eq(invitations.tokenHash, sha256(token)), isNull(invitations.acceptedAt), isNull(invitations.revokedAt), gt(invitations.expiresAt, new Date())));
     if (!inv) throw notFound("Convite inválido ou expirado.");
@@ -356,7 +358,7 @@ export async function authRoutes(app: FastifyInstance) {
   });
 
   app.post("/api/auth/invitations/accept", loginLimit, async (req, reply) => {
-    const body = parse(z.object({ token: z.string().min(10), password: z.string().max(200), name: z.string().trim().min(2).max(120).optional() }), req.body);
+    const body = parse(postAuthInvitationsAcceptBody, req.body);
     const [inv] = await db.select().from(invitations)
       .where(and(eq(invitations.tokenHash, sha256(body.token)), isNull(invitations.acceptedAt), isNull(invitations.revokedAt), gt(invitations.expiresAt, new Date())));
     if (!inv) throw notFound("Convite inválido ou expirado.");
@@ -388,3 +390,48 @@ export async function authRoutes(app: FastifyInstance) {
     return { ok: true };
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* Esquemas de entrada por rota (validação acima; documentação OpenAPI em core/openapi.ts) */
+/* ------------------------------------------------------------------ */
+
+/** POST /api/auth/login — corpo. */
+export const postAuthLoginBody = z.object({ email: z.string().email(), password: z.string().max(200), tenantId: z.string().uuid().optional() });
+/** POST /api/auth/switch-company — corpo. */
+export const postAuthSwitchCompanyBody = z.object({ tenantId: z.string().uuid() });
+/** PATCH /api/auth/me — corpo. */
+export const patchAuthMeBody = z.object({ name: z.string().trim().min(2).max(120).optional(), locale: z.enum(["pt", "en"]).optional(), formats: formatsBody.optional() });
+/** POST /api/auth/password — corpo. */
+export const postAuthPasswordBody = z.object({ current: z.string(), next: z.string().max(200) });
+/** POST /api/auth/2fa/verify — corpo. */
+export const postAuth2faVerifyBody = z.object({ code: z.string().min(6).max(20) });
+/** POST /api/auth/2fa/enable — corpo. */
+export const postAuth2faEnableBody = z.object({ code: z.string().regex(/^\d{6}$/) });
+/** POST /api/auth/2fa/disable — corpo. */
+export const postAuth2faDisableBody = z.object({ password: z.string(), code: z.string() });
+/** DELETE /api/auth/sessions/:id — parâmetros do caminho. */
+export const deleteAuthSessionsIdParams = z.object({ id: z.string().uuid() });
+/** POST /api/auth/password/forgot — corpo. */
+export const postAuthPasswordForgotBody = z.object({ email: z.string().email() });
+/** POST /api/auth/password/reset — corpo. */
+export const postAuthPasswordResetBody = z.object({ token: z.string().min(10), password: z.string().max(200) });
+/** GET /api/auth/invitations/:token — parâmetros do caminho. */
+export const getAuthInvitationsTokenParams = z.object({ token: z.string().min(10) });
+/** POST /api/auth/invitations/accept — corpo. */
+export const postAuthInvitationsAcceptBody = z.object({ token: z.string().min(10), password: z.string().max(200), name: z.string().trim().min(2).max(120).optional() });
+
+export const routeSchemas: RouteSchemas = {
+  "POST /api/auth/signup": { body: signupSchema },
+  "POST /api/auth/login": { body: postAuthLoginBody },
+  "POST /api/auth/switch-company": { body: postAuthSwitchCompanyBody },
+  "PATCH /api/auth/me": { body: patchAuthMeBody },
+  "POST /api/auth/password": { body: postAuthPasswordBody },
+  "POST /api/auth/2fa/verify": { body: postAuth2faVerifyBody },
+  "POST /api/auth/2fa/enable": { body: postAuth2faEnableBody },
+  "POST /api/auth/2fa/disable": { body: postAuth2faDisableBody },
+  "DELETE /api/auth/sessions/:id": { params: deleteAuthSessionsIdParams },
+  "POST /api/auth/password/forgot": { body: postAuthPasswordForgotBody },
+  "POST /api/auth/password/reset": { body: postAuthPasswordResetBody },
+  "GET /api/auth/invitations/:token": { params: getAuthInvitationsTokenParams },
+  "POST /api/auth/invitations/accept": { body: postAuthInvitationsAcceptBody },
+};

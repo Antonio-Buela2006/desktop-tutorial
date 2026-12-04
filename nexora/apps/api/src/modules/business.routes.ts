@@ -4,6 +4,7 @@
  * módulo contratado e estado da subscrição através de `authorize`.
  */
 import type { FastifyInstance } from "fastify";
+import type { RouteSchemas } from "../core/openapi.js";
 import { and, asc, count, desc, eq, gte, ilike, inArray, isNull, lte, or, sql as dsql, sum, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { db, type DbOrTx } from "../db/client.js";
@@ -136,11 +137,21 @@ export async function monthlySales(tenantId: string, months: number, extra?: SQL
 
 /* ---------------- Rotas ---------------- */
 
+const bulkBody = z.object({ ids: z.array(z.string().uuid()).min(1).max(100), dryRun: z.boolean().default(true) });
+
+const productBody = z.object({
+  sku: z.string().trim().min(1).max(40),
+  name: z.string().trim().min(2).max(160),
+  unitPrice: z.number().min(0).max(1e12),
+  unitCost: z.number().min(0).max(1e12).default(0),
+  reorderLevel: z.number().int().min(0).max(1e9).default(0),
+});
+
 export async function businessRoutes(app: FastifyInstance) {
   app.get("/api/dashboard", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "dashboard.view");
-    const { branchId } = parse(z.object({ branchId: z.string().uuid().optional() }), req.query);
+    const { branchId } = parse(getDashboardQuery, req.query);
     return dashboardKpis(ctx, branchId);
   });
 
@@ -166,7 +177,7 @@ export async function businessRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "crm.edit");
     const { id } = parse(uuidParam, req.params);
-    const body = parse(customerBody.partial(), req.body);
+    const body = parse(putCrmCustomersIdBody, req.body);
     const [c] = await db.update(customers).set(body).where(and(eq(customers.id, id), eq(customers.tenantId, ctx.tenant.id), isNull(customers.deletedAt))).returning();
     if (!c) throw notFound();
     await audit({ ...auditBase(ctx), action: "customer.updated", entityType: "customer", entityId: id, summary: `Cliente ${c.name} atualizado.`, metadata: { fields: Object.keys(body) } });
@@ -184,7 +195,6 @@ export async function businessRoutes(app: FastifyInstance) {
   });
 
   /* Eliminação em lote com pré-visualização (spec 11): dryRun mostra o efeito em cada registo sem alterar nada. */
-  const bulkBody = z.object({ ids: z.array(z.string().uuid()).min(1).max(100), dryRun: z.boolean().default(true) });
 
   app.post("/api/crm/customers/bulk-delete", async (req) => {
     const ctx = requireCtx(req);
@@ -241,18 +251,11 @@ export async function businessRoutes(app: FastifyInstance) {
   });
 
   /* Stock */
-  const productBody = z.object({
-    sku: z.string().trim().min(1).max(40),
-    name: z.string().trim().min(2).max(160),
-    unitPrice: z.number().min(0).max(1e12),
-    unitCost: z.number().min(0).max(1e12).default(0),
-    reorderLevel: z.number().int().min(0).max(1e9).default(0),
-  });
 
   app.get("/api/inventory/products", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "inventory.view");
-    const q = parse(pageQuery.extend({ lowStock: z.coerce.boolean().optional() }), req.query);
+    const q = parse(getInventoryProductsQuery, req.query);
     const where = and(
       eq(products.tenantId, ctx.tenant.id),
       isNull(products.deletedAt),
@@ -278,7 +281,7 @@ export async function businessRoutes(app: FastifyInstance) {
   app.post("/api/inventory/products", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "inventory.create");
-    const body = parse(productBody.extend({ initialStock: z.number().int().min(0).max(1e9).default(0) }), req.body);
+    const body = parse(postInventoryProductsBody, req.body);
     const { initialStock, ...data } = body;
     try {
       return await db.transaction(async (tx) => {
@@ -297,7 +300,7 @@ export async function businessRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "inventory.edit");
     const { id } = parse(uuidParam, req.params);
-    const body = parse(productBody.partial(), req.body);
+    const body = parse(putInventoryProductsIdBody, req.body);
     const [p] = await db.update(products).set(body).where(and(eq(products.id, id), eq(products.tenantId, ctx.tenant.id), isNull(products.deletedAt))).returning();
     if (!p) throw notFound();
     await audit({ ...auditBase(ctx), action: "product.updated", entityType: "product", entityId: id, summary: `Produto ${p.sku} atualizado.`, metadata: body });
@@ -320,7 +323,7 @@ export async function businessRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "inventory.adjust");
     const { id } = parse(uuidParam, req.params);
-    const body = parse(z.object({ delta: z.number().int().min(-1e6).max(1e6).refine((v) => v !== 0, "O ajuste não pode ser zero."), reason: z.string().trim().min(3).max(200), branchId: z.string().uuid().nullable().optional() }), req.body);
+    const body = parse(postInventoryProductsIdAdjustBody, req.body);
     return adjustStock(ctx, id, body.delta, body.reason, "user", body.branchId);
   });
 
@@ -330,7 +333,7 @@ export async function businessRoutes(app: FastifyInstance) {
     // Transferência imediata (sem guia): reservada a quem pode aprovar transferências.
     authorize(ctx, "inventory.approve_transfer");
     const body = parse(
-      z.object({ productId: z.string().uuid(), fromBranchId: z.string().uuid().nullable(), toBranchId: z.string().uuid().nullable(), quantity: z.number().int().min(1).max(1e6), reason: z.string().trim().min(3).max(200) }),
+      postInventoryTransfersBody,
       req.body,
     );
     // Utilizadores restritos não movimentam o armazém central nem unidades fora do âmbito.
@@ -348,7 +351,7 @@ export async function businessRoutes(app: FastifyInstance) {
   app.get("/api/inventory/movements", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "inventory.view");
-    const q = parse(pageQuery.extend({ productId: z.string().uuid().optional() }), req.query);
+    const q = parse(getInventoryMovementsQuery, req.query);
     const where = and(eq(stockMovements.tenantId, ctx.tenant.id), q.productId ? eq(stockMovements.productId, q.productId) : undefined);
     const items = await db.select({ m: stockMovements, product: products.name }).from(stockMovements).innerJoin(products, eq(products.id, stockMovements.productId))
       .where(where).orderBy(desc(stockMovements.createdAt)).limit(q.pageSize).offset((q.page - 1) * q.pageSize);
@@ -360,7 +363,7 @@ export async function businessRoutes(app: FastifyInstance) {
   app.get("/api/sales/orders", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "sales.view");
-    const q = parse(pageQuery.extend({ branchId: z.string().uuid().optional() }), req.query);
+    const q = parse(getSalesOrdersQuery, req.query);
     const where = and(eq(salesOrders.tenantId, ctx.tenant.id), isNull(salesOrders.deletedAt), branchCondition(ctx, salesOrders.branchId, q.branchId), q.q ? ilike(salesOrders.number, `%${q.q}%`) : undefined);
     const items = await db.select({ o: salesOrders, customer: customers.name }).from(salesOrders).leftJoin(customers, eq(customers.id, salesOrders.customerId))
       .where(where).orderBy(...orderFor(q, { number: salesOrders.number, soldAt: salesOrders.soldAt, total: salesOrders.total, customer: customers.name }, [desc(salesOrders.soldAt)], salesOrders.id)).limit(q.pageSize).offset((q.page - 1) * q.pageSize);
@@ -373,13 +376,7 @@ export async function businessRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "sales.create");
     const body = parse(
-      z.object({
-        customerId: z.string().uuid().optional(),
-        branchId: z.string().uuid().nullable().optional(),
-        lines: z.array(z.object({ productId: z.string().uuid(), quantity: z.number().int().min(1).max(1e6) })).min(1).max(100),
-        /** Venda a prazo: dias até ao vencimento (omitido = pronto pagamento). */
-        dueDays: z.number().int().min(1).max(365).optional(),
-      }),
+      postSalesOrdersBody,
       req.body,
     );
     if (body.dueDays && !body.customerId) throw new AppError(400, "CREDIT_SALE_NEEDS_CUSTOMER", "Uma venda a prazo tem de ter cliente.");
@@ -473,7 +470,7 @@ export async function businessRoutes(app: FastifyInstance) {
     authorize(ctx, "sales.create");
     const { id } = parse(uuidParam, req.params);
     const today = new Date().toISOString().slice(0, 10);
-    const body = parse(z.object({ amount: z.number().positive().max(1e12), paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).default(today), note: z.string().trim().max(200).default("") }), req.body);
+    const body = parse(postSalesOrdersIdPaymentsBody, req.body);
     if (body.paidOn > today) throw badRequest("A data do recebimento não pode ser futura.");
     return db.transaction(async (tx) => {
       const [o] = await tx.select().from(salesOrders).where(and(eq(salesOrders.id, id), eq(salesOrders.tenantId, ctx.tenant.id), eq(salesOrders.status, "confirmed"), isNull(salesOrders.deletedAt), branchCondition(ctx, salesOrders.branchId))).for("update");
@@ -516,7 +513,7 @@ export async function businessRoutes(app: FastifyInstance) {
   app.get("/api/finance/transactions", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "finance.view");
-    const q = parse(pageQuery.extend({ kind: z.enum(["income", "expense"]).optional(), status: z.enum(["pending_approval", "approved", "rejected"]).optional(), branchId: z.string().uuid().optional() }), req.query);
+    const q = parse(getFinanceTransactionsQuery, req.query);
     const where = and(
       eq(financeTransactions.tenantId, ctx.tenant.id),
       branchCondition(ctx, financeTransactions.branchId, q.branchId),
@@ -541,7 +538,7 @@ export async function businessRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "finance.approve");
     const { id } = parse(uuidParam, req.params);
-    const { decision } = parse(z.object({ decision: z.enum(["approve", "reject"]) }), req.body);
+    const { decision } = parse(postFinanceTransactionsIdDecisionBody, req.body);
     const [t] = await db.select().from(financeTransactions).where(and(eq(financeTransactions.id, id), eq(financeTransactions.tenantId, ctx.tenant.id), eq(financeTransactions.status, "pending_approval"), isNull(financeTransactions.deletedAt), branchCondition(ctx, financeTransactions.branchId)));
     if (!t) throw notFound();
     // Segregação de funções: quem regista não aprova.
@@ -571,3 +568,68 @@ export async function openTransfersByProduct(tx: DbOrTx, tenantId: string, produ
   for (const t of open) for (const l of t.lines) if (productIds.includes(l.productId)) out.set(l.productId, [...(out.get(l.productId) ?? []), t.number]);
   return out;
 }
+
+/* ------------------------------------------------------------------ */
+/* Esquemas de entrada por rota (validação acima; documentação OpenAPI em core/openapi.ts) */
+/* ------------------------------------------------------------------ */
+
+/** GET /api/dashboard — parâmetros de consulta. */
+export const getDashboardQuery = z.object({ branchId: z.string().uuid().optional() });
+/** PUT /api/crm/customers/:id — corpo. */
+export const putCrmCustomersIdBody = customerBody.partial();
+/** GET /api/inventory/products — parâmetros de consulta. */
+export const getInventoryProductsQuery = pageQuery.extend({ lowStock: z.coerce.boolean().optional() });
+/** POST /api/inventory/products — corpo. */
+export const postInventoryProductsBody = productBody.extend({ initialStock: z.number().int().min(0).max(1e9).default(0) });
+/** PUT /api/inventory/products/:id — corpo. */
+export const putInventoryProductsIdBody = productBody.partial();
+/** POST /api/inventory/products/:id/adjust — corpo. */
+export const postInventoryProductsIdAdjustBody = z.object({ delta: z.number().int().min(-1e6).max(1e6).refine((v) => v !== 0, "O ajuste não pode ser zero."), reason: z.string().trim().min(3).max(200), branchId: z.string().uuid().nullable().optional() });
+/** POST /api/inventory/transfers — corpo. */
+export const postInventoryTransfersBody = z.object({ productId: z.string().uuid(), fromBranchId: z.string().uuid().nullable(), toBranchId: z.string().uuid().nullable(), quantity: z.number().int().min(1).max(1e6), reason: z.string().trim().min(3).max(200) });
+/** GET /api/inventory/movements — parâmetros de consulta. */
+export const getInventoryMovementsQuery = pageQuery.extend({ productId: z.string().uuid().optional() });
+/** GET /api/sales/orders — parâmetros de consulta. */
+export const getSalesOrdersQuery = pageQuery.extend({ branchId: z.string().uuid().optional() });
+/** POST /api/sales/orders — corpo. */
+export const postSalesOrdersBody = z.object({
+        customerId: z.string().uuid().optional(),
+        branchId: z.string().uuid().nullable().optional(),
+        lines: z.array(z.object({ productId: z.string().uuid(), quantity: z.number().int().min(1).max(1e6) })).min(1).max(100),
+        /** Venda a prazo: dias até ao vencimento (omitido = pronto pagamento). */
+        dueDays: z.number().int().min(1).max(365).optional(),
+      });
+/** POST /api/sales/orders/:id/payments — corpo. */
+export const postSalesOrdersIdPaymentsBody = z.object({ amount: z.number().positive().max(1e12), paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).default(() => new Date().toISOString().slice(0, 10)), note: z.string().trim().max(200).default("") });
+/** GET /api/finance/transactions — parâmetros de consulta. */
+export const getFinanceTransactionsQuery = pageQuery.extend({ kind: z.enum(["income", "expense"]).optional(), status: z.enum(["pending_approval", "approved", "rejected"]).optional(), branchId: z.string().uuid().optional() });
+/** POST /api/finance/transactions/:id/decision — corpo. */
+export const postFinanceTransactionsIdDecisionBody = z.object({ decision: z.enum(["approve", "reject"]) });
+
+export const routeSchemas: RouteSchemas = {
+  "GET /api/dashboard": { query: getDashboardQuery },
+  "GET /api/crm/customers": { query: pageQuery },
+  "POST /api/crm/customers": { body: customerBody },
+  "PUT /api/crm/customers/:id": { params: uuidParam, body: putCrmCustomersIdBody },
+  "DELETE /api/crm/customers/:id": { params: uuidParam },
+  "POST /api/crm/customers/bulk-delete": { body: bulkBody },
+  "POST /api/inventory/products/bulk-delete": { body: bulkBody },
+  "GET /api/inventory/products": { query: getInventoryProductsQuery },
+  "POST /api/inventory/products": { body: postInventoryProductsBody },
+  "PUT /api/inventory/products/:id": { params: uuidParam, body: putInventoryProductsIdBody },
+  "DELETE /api/inventory/products/:id": { params: uuidParam },
+  "POST /api/inventory/products/:id/adjust": { params: uuidParam, body: postInventoryProductsIdAdjustBody },
+  "POST /api/inventory/transfers": { body: postInventoryTransfersBody },
+  "GET /api/inventory/movements": { query: getInventoryMovementsQuery },
+  "GET /api/sales/orders": { query: getSalesOrdersQuery },
+  "POST /api/sales/orders": { body: postSalesOrdersBody },
+  "POST /api/sales/orders/:id/cancel": { params: uuidParam },
+  "GET /api/crm/customers/:id/statement": { params: uuidParam },
+  "GET /api/crm/customers/:id/statement.pdf": { params: uuidParam },
+  "POST /api/sales/orders/:id/payments": { params: uuidParam, body: postSalesOrdersIdPaymentsBody },
+  "GET /api/sales/orders/:id/payments": { params: uuidParam },
+  "GET /api/finance/transactions": { query: getFinanceTransactionsQuery },
+  "POST /api/finance/transactions": { body: expenseBody },
+  "POST /api/finance/transactions/:id/decision": { params: uuidParam, body: postFinanceTransactionsIdDecisionBody },
+  "DELETE /api/finance/transactions/:id": { params: uuidParam },
+};

@@ -37,6 +37,9 @@ jobs:
       - run: pnpm build
       - name: Manual do utilizador em dia com a ajuda da aplicação
         run: pnpm --filter @nexora/web manual --check
+      # A especificação OpenAPI publicada em docs/api/openapi.json tem de coincidir com o código.
+      - name: OpenAPI em dia
+        run: pnpm --filter @nexora/api openapi --check
       # Desempenho e carga (spec 15.1) numa base própria (nexora_perf), em escala reduzida; falha fora do orçamento.
       - name: Teste de desempenho
         env:

@@ -1,5 +1,6 @@
 /** Notificações, auditoria, lixeira (área recuperável), exportação e acesso de suporte. */
 import { asLocale, auditActionLabel } from "../core/messages.js";
+import type { RouteSchemas } from "../core/openapi.js";
 import { localizeNotification } from "../core/notify.js";
 import type { FastifyInstance } from "fastify";
 import { and, count, desc, eq, gt, ilike, isNotNull, isNull, lt, or } from "drizzle-orm";
@@ -65,7 +66,7 @@ export async function governanceRoutes(app: FastifyInstance) {
 
   app.post("/api/notifications/read", async (req) => {
     const ctx = requireCtx(req);
-    const { ids } = parse(z.object({ ids: z.array(z.string().uuid()).max(200).optional() }), req.body ?? {});
+    const { ids } = parse(postNotificationsReadBody, req.body ?? {});
     const base = and(eq(notifications.tenantId, ctx.tenant.id), eq(notifications.membershipId, ctx.membership.id), isNull(notifications.readAt));
     const rows = await db.update(notifications).set({ readAt: new Date() }).where(base).returning({ id: notifications.id });
     void ids;
@@ -76,7 +77,7 @@ export async function governanceRoutes(app: FastifyInstance) {
   app.get("/api/audit", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "audit.view");
-    const q = parse(pageQuery.extend({ actorType: z.enum(["user", "system", "ai", "platform_admin"]).optional() }), req.query);
+    const q = parse(getAuditQuery, req.query);
     const where = and(
       eq(auditEvents.tenantId, ctx.tenant.id),
       q.actorType ? eq(auditEvents.actorType, q.actorType) : undefined,
@@ -113,7 +114,7 @@ export async function governanceRoutes(app: FastifyInstance) {
   app.post("/api/trash/:type/:id/restore", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "trash.manage");
-    const { type, id } = parse(z.object({ type: z.enum(Object.keys(TRASH_TABLES) as [keyof typeof TRASH_TABLES]), id: z.string().uuid() }), req.params);
+    const { type, id } = parse(postTrashTypeIdRestoreParams, req.params);
     const def = TRASH_TABLES[type];
     if (!can(ctx, def.perm)) throw forbidden();
     const t: any = def.table;
@@ -126,7 +127,7 @@ export async function governanceRoutes(app: FastifyInstance) {
   /* ---------------- Exportação de dados (por módulo e global) ---------------- */
   app.post("/api/exports", async (req) => {
     const ctx = requireCtx(req);
-    const body = parse(z.object({ scope: z.string().max(40), format: z.enum(["csv", "json", "xlsx", "pdf"]) }), req.body);
+    const body = parse(postExportsBody, req.body);
     if (!ctx.caps.export) throw forbidden("A exportação não está disponível no estado atual da subscrição.", "SUBSCRIPTION_SUSPENDED");
     const moduleKeys = body.scope === "all" ? Object.keys(MODULE_DATASETS) : [body.scope];
     const datasets: string[] = [];
@@ -175,7 +176,7 @@ export async function governanceRoutes(app: FastifyInstance) {
   /** Link temporário (15 min), associado ao utilizador que pediu. */
   app.get("/api/exports/download/:token", async (req, reply) => {
     const ctx = requireCtx(req);
-    const { token } = parse(z.object({ token: z.string().min(10) }), req.params);
+    const { token } = parse(getExportsDownloadTokenParams, req.params);
     const [job] = await db.select().from(exportJobs).where(and(eq(exportJobs.tokenHash, sha256(token)), eq(exportJobs.tenantId, ctx.tenant.id), eq(exportJobs.requestedBy, ctx.membership.id), gt(exportJobs.expiresAt, new Date())));
     if (!job) throw notFound("Link de exportação inválido ou expirado.");
     await db.update(exportJobs).set({ downloadedAt: new Date() }).where(eq(exportJobs.id, job.id));
@@ -194,12 +195,7 @@ export async function governanceRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "support.grant", "billing");
     const body = parse(
-      z.object({
-        platformAdminEmail: z.string().email(),
-        reason: z.string().trim().min(10).max(500),
-        scope: z.array(z.enum(["customers", "products", "sales_orders", "finance_transactions", "employees", "settings"])).min(1),
-        hours: z.number().int().min(1).max(72),
-      }),
+      postSupportGrantsBody,
       req.body,
     );
     const now = new Date();
@@ -225,3 +221,35 @@ export async function governanceRoutes(app: FastifyInstance) {
 }
 
 export { datasetRows, DATASET_TABLES };
+
+/* ------------------------------------------------------------------ */
+/* Esquemas de entrada por rota (validação acima; documentação OpenAPI em core/openapi.ts) */
+/* ------------------------------------------------------------------ */
+
+/** POST /api/notifications/read — corpo. */
+export const postNotificationsReadBody = z.object({ ids: z.array(z.string().uuid()).max(200).optional() });
+/** GET /api/audit — parâmetros de consulta. */
+export const getAuditQuery = pageQuery.extend({ actorType: z.enum(["user", "system", "ai", "platform_admin"]).optional() });
+/** POST /api/trash/:type/:id/restore — parâmetros do caminho. */
+export const postTrashTypeIdRestoreParams = z.object({ type: z.enum(Object.keys(TRASH_TABLES) as [keyof typeof TRASH_TABLES]), id: z.string().uuid() });
+/** POST /api/exports — corpo. */
+export const postExportsBody = z.object({ scope: z.string().max(40), format: z.enum(["csv", "json", "xlsx", "pdf"]) });
+/** GET /api/exports/download/:token — parâmetros do caminho. */
+export const getExportsDownloadTokenParams = z.object({ token: z.string().min(10) });
+/** POST /api/support/grants — corpo. */
+export const postSupportGrantsBody = z.object({
+        platformAdminEmail: z.string().email(),
+        reason: z.string().trim().min(10).max(500),
+        scope: z.array(z.enum(["customers", "products", "sales_orders", "finance_transactions", "employees", "settings"])).min(1),
+        hours: z.number().int().min(1).max(72),
+      });
+
+export const routeSchemas: RouteSchemas = {
+  "POST /api/notifications/read": { body: postNotificationsReadBody },
+  "GET /api/audit": { query: getAuditQuery },
+  "POST /api/trash/:type/:id/restore": { params: postTrashTypeIdRestoreParams },
+  "POST /api/exports": { body: postExportsBody },
+  "GET /api/exports/download/:token": { params: getExportsDownloadTokenParams },
+  "POST /api/support/grants": { body: postSupportGrantsBody },
+  "POST /api/support/grants/:id/revoke": { params: uuidParam },
+};

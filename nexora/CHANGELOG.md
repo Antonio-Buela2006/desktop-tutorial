@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.30.0 — 2026-12-04
+- Documentação OpenAPI completa (spec §12.4): as 167 operações públicas (144 caminhos) têm resumo, grupo, `operationId`, tipo de acesso, segurança (cookie de sessão, CSRF, portal, assinatura de webhook), permissões exigidas e erros. Parâmetros e corpos vêm dos esquemas Zod da validação, agora exportados por módulo (`routeSchemas`).
+- Catálogo de rotas `core/openapi-catalog.ts`, com teste que compara rotas e permissões com o código.
+- Especificação versionada em `docs/api/openapi.json` (`pnpm --filter @nexora/api openapi`), verificada na CI.
+
 ## 0.29.0 — 2026-12-02
 - Teste de desempenho e carga (spec §15.1), `pnpm --filter @nexora/api perf`: base própria recriada a cada execução, 50 000 vendas e 4 empresas vizinhas, 19 cenários (dashboard, pesquisa, listagens, relatórios, previsões, escrita concorrente e carga mista) com orçamento de p95. Corre na CI em escala reduzida, com o relatório como artefacto. Ver `docs/architecture/performance.md`.
 - Correções encontradas pela medição:

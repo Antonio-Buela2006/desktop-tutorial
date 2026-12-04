@@ -5,6 +5,7 @@
  * Durante o trânsito o total da empresa exclui as quantidades transportadas (não estão em nenhuma localização).
  */
 import type { FastifyInstance } from "fastify";
+import type { RouteSchemas } from "../core/openapi.js";
 import { and, count, desc, eq, inArray, or, sql as dsql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.js";
@@ -44,7 +45,7 @@ export async function transferRoutes(app: FastifyInstance) {
   app.get("/api/inventory/transfer-orders", async (req) => {
     const ctx = requireCtx(req);
     authorize(ctx, "inventory.view");
-    const q = parse(pageQuery.extend({ status: z.enum(["requested", "in_transit", "received", "rejected", "canceled"]).optional() }), req.query);
+    const q = parse(getInventoryTransferOrdersQuery, req.query);
     const where = and(eq(stockTransfers.tenantId, ctx.tenant.id), scopeCondition(ctx), q.status ? eq(stockTransfers.status, q.status) : undefined);
     const items = await db.select().from(stockTransfers).where(where).orderBy(desc(stockTransfers.createdAt)).limit(q.pageSize).offset((q.page - 1) * q.pageSize);
     const [{ n }] = await db.select({ n: count() }).from(stockTransfers).where(where);
@@ -55,13 +56,7 @@ export async function transferRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "inventory.adjust");
     const b = parse(
-      z.object({
-        fromBranchId: z.string().uuid().nullable(),
-        toBranchId: z.string().uuid().nullable(),
-        lines: z.array(z.object({ productId: z.string().uuid(), quantity: z.number().int().min(1).max(1e6) })).min(1).max(100),
-        reason: z.string().trim().min(3).max(300),
-        carrier: z.string().trim().max(160).optional(),
-      }),
+      postInventoryTransferOrdersBody,
       req.body,
     );
     if (b.fromBranchId === b.toBranchId) throw badRequest("Origem e destino têm de ser diferentes.");
@@ -100,7 +95,7 @@ export async function transferRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "inventory.approve_transfer");
     const { id } = parse(uuidParam, req.params);
-    const { carrier } = parse(z.object({ carrier: z.string().trim().max(160).optional() }), req.body ?? {});
+    const { carrier } = parse(postInventoryTransferOrdersIdApproveBody, req.body ?? {});
     const t = await load(ctx, id);
     if (t.status !== "requested") throw new AppError(409, "ALREADY_PROCESSED", "Esta guia já foi processada.");
     if (t.requestedBy === ctx.membership.id) throw forbidden("Não pode aprovar uma transferência pedida por si (segregação de funções).", "SEGREGATION_OF_DUTIES");
@@ -122,7 +117,7 @@ export async function transferRoutes(app: FastifyInstance) {
     const ctx = requireCtx(req);
     authorize(ctx, "inventory.approve_transfer");
     const { id } = parse(uuidParam, req.params);
-    const { note } = parse(z.object({ note: z.string().trim().min(3).max(300) }), req.body);
+    const { note } = parse(postInventoryTransferOrdersIdRejectBody, req.body);
     const t = await load(ctx, id);
     const [r] = await db.update(stockTransfers).set({ status: "rejected", approvedBy: ctx.membership.id, decisionNote: note }).where(and(eq(stockTransfers.id, t.id), eq(stockTransfers.status, "requested"))).returning();
     if (!r) throw new AppError(409, "ALREADY_PROCESSED", "Esta guia já foi processada.");
@@ -149,10 +144,7 @@ export async function transferRoutes(app: FastifyInstance) {
     const { id } = parse(uuidParam, req.params);
     // Sem `lines`, recebe-se tudo o que foi expedido. Com `lines`, indica-se o recebido por produto.
     const body = parse(
-      z.object({
-        lines: z.array(z.object({ productId: z.string().uuid(), received: z.number().int().min(0) })).max(100).optional(),
-        note: z.string().trim().max(500).optional(),
-      }),
+      postInventoryTransferOrdersIdReceiveBody,
       req.body ?? {},
     );
     const t = await load(ctx, id);
@@ -216,3 +208,37 @@ export async function transferRoutes(app: FastifyInstance) {
 
   void availableAt;
 }
+
+/* ------------------------------------------------------------------ */
+/* Esquemas de entrada por rota (validação acima; documentação OpenAPI em core/openapi.ts) */
+/* ------------------------------------------------------------------ */
+
+/** GET /api/inventory/transfer-orders — parâmetros de consulta. */
+export const getInventoryTransferOrdersQuery = pageQuery.extend({ status: z.enum(["requested", "in_transit", "received", "rejected", "canceled"]).optional() });
+/** POST /api/inventory/transfer-orders — corpo. */
+export const postInventoryTransferOrdersBody = z.object({
+        fromBranchId: z.string().uuid().nullable(),
+        toBranchId: z.string().uuid().nullable(),
+        lines: z.array(z.object({ productId: z.string().uuid(), quantity: z.number().int().min(1).max(1e6) })).min(1).max(100),
+        reason: z.string().trim().min(3).max(300),
+        carrier: z.string().trim().max(160).optional(),
+      });
+/** POST /api/inventory/transfer-orders/:id/approve — corpo. */
+export const postInventoryTransferOrdersIdApproveBody = z.object({ carrier: z.string().trim().max(160).optional() });
+/** POST /api/inventory/transfer-orders/:id/reject — corpo. */
+export const postInventoryTransferOrdersIdRejectBody = z.object({ note: z.string().trim().min(3).max(300) });
+/** POST /api/inventory/transfer-orders/:id/receive — corpo. */
+export const postInventoryTransferOrdersIdReceiveBody = z.object({
+        lines: z.array(z.object({ productId: z.string().uuid(), received: z.number().int().min(0) })).max(100).optional(),
+        note: z.string().trim().max(500).optional(),
+      });
+
+export const routeSchemas: RouteSchemas = {
+  "GET /api/inventory/transfer-orders": { query: getInventoryTransferOrdersQuery },
+  "POST /api/inventory/transfer-orders": { body: postInventoryTransferOrdersBody },
+  "POST /api/inventory/transfer-orders/:id/approve": { params: uuidParam, body: postInventoryTransferOrdersIdApproveBody },
+  "POST /api/inventory/transfer-orders/:id/reject": { params: uuidParam, body: postInventoryTransferOrdersIdRejectBody },
+  "POST /api/inventory/transfer-orders/:id/cancel": { params: uuidParam },
+  "POST /api/inventory/transfer-orders/:id/receive": { params: uuidParam, body: postInventoryTransferOrdersIdReceiveBody },
+  "GET /api/inventory/transfer-orders/:id/guide": { params: uuidParam },
+};

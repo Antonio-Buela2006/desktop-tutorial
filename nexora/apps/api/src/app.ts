@@ -5,6 +5,7 @@ import cors from "@fastify/cors";
 import rateLimit from "@fastify/rate-limit";
 import swagger from "@fastify/swagger";
 import swaggerUi from "@fastify/swagger-ui";
+import { API_ERROR_SCHEMA, OPENAPI_BASE, openapiTransform } from "./core/openapi.js";
 import { randomUUID } from "node:crypto";
 import { ZodError } from "zod";
 import { config } from "./config.js";
@@ -13,22 +14,22 @@ import { contextHook, releaseTenantScope, tenantScopeHook } from "./core/context
 import { detectRls } from "./db/rls.js";
 import { SpanStatusCode } from "@opentelemetry/api";
 import { fastifyTracingPlugin, requestSpan, scrubUrl } from "./observability/tracing.js";
-import { authRoutes } from "./modules/auth.routes.js";
-import { companyRoutes } from "./modules/company.routes.js";
-import { governanceRoutes } from "./modules/governance.routes.js";
-import { businessRoutes } from "./modules/business.routes.js";
-import { billingRoutes } from "./modules/billing.routes.js";
-import { adminRoutes } from "./modules/admin.routes.js";
+import { authRoutes, routeSchemas as authSchemas } from "./modules/auth.routes.js";
+import { companyRoutes, routeSchemas as companySchemas } from "./modules/company.routes.js";
+import { governanceRoutes, routeSchemas as governanceSchemas } from "./modules/governance.routes.js";
+import { businessRoutes, routeSchemas as businessSchemas } from "./modules/business.routes.js";
+import { billingRoutes, routeSchemas as billingSchemas } from "./modules/billing.routes.js";
+import { adminRoutes, routeSchemas as adminSchemas } from "./modules/admin.routes.js";
 import { publicRoutes } from "./modules/public.routes.js";
-import { aiRoutes } from "./ai/ai.routes.js";
+import { aiRoutes, routeSchemas as aiSchemas } from "./ai/ai.routes.js";
 import multipart from "@fastify/multipart";
-import { fileRoutes } from "./modules/files.routes.js";
-import { companyExtrasRoutes } from "./modules/companyExtras.routes.js";
-import { importRoutes } from "./modules/import.routes.js";
-import { adminOpsRoutes } from "./modules/adminOps.routes.js";
-import { transferRoutes } from "./modules/transfers.routes.js";
-import { forecastRoutes } from "./modules/forecast.routes.js";
-import { countRoutes } from "./modules/counts.routes.js";
+import { fileRoutes, routeSchemas as filesSchemas } from "./modules/files.routes.js";
+import { companyExtrasRoutes, routeSchemas as companyExtrasSchemas } from "./modules/companyExtras.routes.js";
+import { importRoutes, routeSchemas as importsSchemas } from "./modules/import.routes.js";
+import { adminOpsRoutes, routeSchemas as adminOpsSchemas } from "./modules/adminOps.routes.js";
+import { transferRoutes, routeSchemas as transfersSchemas } from "./modules/transfers.routes.js";
+import { forecastRoutes, routeSchemas as forecastSchemas } from "./modules/forecast.routes.js";
+import { countRoutes, routeSchemas as countsSchemas } from "./modules/counts.routes.js";
 import { registerObservability } from "./core/observability.js";
 
 export async function buildApp() {
@@ -67,7 +68,10 @@ export async function buildApp() {
   await app.register(rateLimit, { global: true, max: config.rateLimitMax, timeWindow: "1 minute" });
   await app.register(multipart, { limits: { fileSize: 10 * 1024 * 1024 + 1, files: 1, fields: 5 } });
   registerObservability(app);
-  await app.register(swagger, { openapi: { info: { title: "Nexora API", version: "1.0.0", description: "API v1 da plataforma Nexora (multi-tenant)." } } });
+  // Documentação OpenAPI gerada a partir dos esquemas Zod e do catálogo de rotas (core/openapi.ts).
+  const routeSchemas = Object.assign({}, authSchemas, companySchemas, governanceSchemas, businessSchemas, billingSchemas, adminSchemas, aiSchemas, filesSchemas, companyExtrasSchemas, importsSchemas, adminOpsSchemas, transfersSchemas, forecastSchemas, countsSchemas);
+  app.addSchema(API_ERROR_SCHEMA);
+  await app.register(swagger, { ...(OPENAPI_BASE as any), transform: openapiTransform(routeSchemas) as any, refResolver: { buildLocalReference: (json: any, _b: any, _f: any, i: number) => json.$id || `def-${i}` } });
   await app.register(swaggerUi, { routePrefix: "/api/docs" });
 
   app.addHook("onRequest", async (req, reply) => {

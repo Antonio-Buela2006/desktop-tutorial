@@ -1,5 +1,6 @@
 /** Portal Nexora: retenção de dados aprovada e registo de incidentes. */
 import type { FastifyInstance } from "fastify";
+import type { RouteSchemas } from "../core/openapi.js";
 import { and, desc, eq, inArray, isNull, or, sql as dsql } from "drizzle-orm";
 import { z } from "zod";
 import { db } from "../db/client.js";
@@ -51,7 +52,7 @@ export async function adminOpsRoutes(app: FastifyInstance) {
   app.post("/api/admin/retention/:id/purge", async (req) => {
     const { admin } = await requireAdmin(req, "jobs"); // apenas owner
     const { id } = parse(uuidParam, req.params);
-    const { confirmName, reason } = parse(z.object({ confirmName: z.string(), reason: z.string().trim().min(10).max(500) }), req.body);
+    const { confirmName, reason } = parse(postAdminRetentionIdPurgeBody, req.body);
     const [row] = await db.select({ t: tenants, s: subscriptions }).from(tenants).innerJoin(subscriptions, eq(subscriptions.tenantId, tenants.id)).where(eq(tenants.id, id));
     if (!row) throw notFound();
     if (confirmName.trim() !== row.t.name) throw badRequest("O nome indicado não corresponde à empresa.");
@@ -73,7 +74,7 @@ export async function adminOpsRoutes(app: FastifyInstance) {
   app.post("/api/admin/incidents", async (req) => {
     const { admin } = await requireAdmin(req, "support");
     const b = parse(
-      z.object({ title: z.string().trim().min(5).max(160), severity: z.enum(["low", "medium", "high", "critical"]), description: z.string().max(4000).default(""), affectedTenants: z.array(z.string().uuid()).max(500).default([]), allTenants: z.boolean().default(false), notify: z.boolean().default(true) }),
+      postAdminIncidentsBody,
       req.body,
     );
     if (!b.allTenants && !b.affectedTenants.length && b.notify) throw badRequest("Indique as empresas afetadas ou marque todas.");
@@ -86,7 +87,7 @@ export async function adminOpsRoutes(app: FastifyInstance) {
   app.post("/api/admin/incidents/:id/updates", async (req) => {
     const { admin } = await requireAdmin(req, "support");
     const { id } = parse(uuidParam, req.params);
-    const b = parse(z.object({ status: z.enum(["investigating", "identified", "monitoring", "resolved"]), note: z.string().trim().min(3).max(2000), notify: z.boolean().default(true) }), req.body);
+    const b = parse(postAdminIncidentsIdUpdatesBody, req.body);
     const [cur] = await db.select().from(incidents).where(eq(incidents.id, id));
     if (!cur) throw notFound();
     if (cur.status === "resolved") throw badRequest("O incidente já está resolvido.");
@@ -106,3 +107,20 @@ export async function adminOpsRoutes(app: FastifyInstance) {
     return rows.map((i) => ({ id: i.id, title: i.title, severity: i.severity, status: i.status, statusLabel: STATUS_PT[i.status], lastUpdate: i.updates[i.updates.length - 1] }));
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* Esquemas de entrada por rota (validação acima; documentação OpenAPI em core/openapi.ts) */
+/* ------------------------------------------------------------------ */
+
+/** POST /api/admin/retention/:id/purge — corpo. */
+export const postAdminRetentionIdPurgeBody = z.object({ confirmName: z.string(), reason: z.string().trim().min(10).max(500) });
+/** POST /api/admin/incidents — corpo. */
+export const postAdminIncidentsBody = z.object({ title: z.string().trim().min(5).max(160), severity: z.enum(["low", "medium", "high", "critical"]), description: z.string().max(4000).default(""), affectedTenants: z.array(z.string().uuid()).max(500).default([]), allTenants: z.boolean().default(false), notify: z.boolean().default(true) });
+/** POST /api/admin/incidents/:id/updates — corpo. */
+export const postAdminIncidentsIdUpdatesBody = z.object({ status: z.enum(["investigating", "identified", "monitoring", "resolved"]), note: z.string().trim().min(3).max(2000), notify: z.boolean().default(true) });
+
+export const routeSchemas: RouteSchemas = {
+  "POST /api/admin/retention/:id/purge": { params: uuidParam, body: postAdminRetentionIdPurgeBody },
+  "POST /api/admin/incidents": { body: postAdminIncidentsBody },
+  "POST /api/admin/incidents/:id/updates": { params: uuidParam, body: postAdminIncidentsIdUpdatesBody },
+};

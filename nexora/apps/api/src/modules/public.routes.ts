@@ -1,4 +1,5 @@
 import type { FastifyInstance } from "fastify";
+import type { RouteSchemas } from "../core/openapi.js";
 import { eq } from "drizzle-orm";
 import { db, rlsEnabled } from "../db/client.js";
 import { moduleCatalog, plans } from "../db/schema.js";
@@ -35,3 +36,11 @@ export async function publicRoutes(app: FastifyInstance) {
     return { ok: true, rls: rlsEnabled(), time: new Date().toISOString() };
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* Esquemas de entrada por rota (validação acima; documentação OpenAPI em core/openapi.ts) */
+/* ------------------------------------------------------------------ */
+
+
+export const routeSchemas: RouteSchemas = {
+};

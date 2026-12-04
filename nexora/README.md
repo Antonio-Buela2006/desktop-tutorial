@@ -66,7 +66,7 @@ Repor a base local: `pnpm db:reset` (proibido em produção).
 
 ```bash
 pnpm typecheck   # TypeScript strict (api + web)
-pnpm test        # 138 testes de API (unitários + integração em PostgreSQL real, base nexora_test) + 6 de formatação da interface
+pnpm test        # 140 testes de API (unitários + integração em PostgreSQL real, base nexora_test) + 6 de formatação da interface
 pnpm --filter @nexora/api perf   # teste de desempenho e carga (base nexora_perf, recriada)
 pnpm build       # build da API e da web
 node tests/e2e/smoke.cjs   # E2E no navegador (com `pnpm dev` + seed; requer `npm i -g playwright && npx playwright install chromium`)
