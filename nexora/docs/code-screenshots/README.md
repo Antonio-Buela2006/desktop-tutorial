@@ -1,6 +1,6 @@
 # Imagens do código
 
-Excertos reais do código do Nexora, um por ferramenta, para apresentações. Cada imagem indica o ficheiro e as linhas de origem; se o código mudar, as imagens podem ficar desatualizadas.
+Excertos reais do código do Nexora, um por ferramenta, para apresentações. Todas juntas, com capa e índice: `Nexora_Codigo_por_Ferramenta.pdf`. Cada imagem indica o ficheiro e as linhas de origem; se o código mudar, as imagens podem ficar desatualizadas.
 
 | Imagem | Ferramenta | Origem |
 |---|---|---|
