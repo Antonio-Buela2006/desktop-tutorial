@@ -45,6 +45,8 @@ describe("documentação OpenAPI", () => {
     expect(doc.openapi).toBe("3.0.3");
     const ops = Object.entries(doc.paths as Record<string, Record<string, any>>).flatMap(([p, v]) => Object.entries(v).map(([m, o]) => ({ key: `${m.toUpperCase()} ${p}`, o })));
     expect(ops.length).toBeGreaterThan(150);
+    // Nada que dependa do dia da geração (o ficheiro versionado é comparado na CI).
+    expect(JSON.stringify(doc)).not.toContain(new Date().toISOString().slice(0, 10));
     // Rotas internas ficam fora.
     expect(doc.paths["/api/metrics"]).toBeUndefined();
     for (const { key, o } of ops) {

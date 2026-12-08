@@ -470,7 +470,8 @@ export async function businessRoutes(app: FastifyInstance) {
     authorize(ctx, "sales.create");
     const { id } = parse(uuidParam, req.params);
     const today = new Date().toISOString().slice(0, 10);
-    const body = parse(postSalesOrdersIdPaymentsBody, req.body);
+    const parsed = parse(postSalesOrdersIdPaymentsBody, req.body);
+    const body = { ...parsed, paidOn: parsed.paidOn ?? today };
     if (body.paidOn > today) throw badRequest("A data do recebimento não pode ser futura.");
     return db.transaction(async (tx) => {
       const [o] = await tx.select().from(salesOrders).where(and(eq(salesOrders.id, id), eq(salesOrders.tenantId, ctx.tenant.id), eq(salesOrders.status, "confirmed"), isNull(salesOrders.deletedAt), branchCondition(ctx, salesOrders.branchId))).for("update");
@@ -600,7 +601,8 @@ export const postSalesOrdersBody = z.object({
         dueDays: z.number().int().min(1).max(365).optional(),
       });
 /** POST /api/sales/orders/:id/payments — corpo. */
-export const postSalesOrdersIdPaymentsBody = z.object({ amount: z.number().positive().max(1e12), paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).default(() => new Date().toISOString().slice(0, 10)), note: z.string().trim().max(200).default("") });
+export const postSalesOrdersIdPaymentsBody = z.object({ amount: z.number().positive().max(1e12), /** Omitida = hoje (aplicado na rota, para a documentação não depender da data). */
+  paidOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), note: z.string().trim().max(200).default("") });
 /** GET /api/finance/transactions — parâmetros de consulta. */
 export const getFinanceTransactionsQuery = pageQuery.extend({ kind: z.enum(["income", "expense"]).optional(), status: z.enum(["pending_approval", "approved", "rejected"]).optional(), branchId: z.string().uuid().optional() });
 /** POST /api/finance/transactions/:id/decision — corpo. */
